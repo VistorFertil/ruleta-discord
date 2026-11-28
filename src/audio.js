@@ -225,3 +225,88 @@ function playBar(t, i) {
     tone(tt, f * 4, BEAT * 0.4, { type: 'sine', gain: 0.008, out: musicBus, attack: 0.002 });
   });
 }
+// ---------- Modo caos: bola en vivo y golpes ----------
+let roll = null;
+
+export function rollStart() {
+  if (!ctx || roll) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf; src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8; f.frequency.value = 900;
+  const g = ctx.createGain(); g.gain.value = 0;
+  src.connect(f).connect(g).connect(sfxBus);
+  src.start();
+  roll = { src, f, g };
+}
+
+// speed: 0..1, onTrack: la bola va por la pista (no cayendo)
+export function rollUpdate(speed, onTrack) {
+  if (!roll) return;
+  const t = ctx.currentTime;
+  roll.g.gain.setTargetAtTime(onTrack ? 0.03 + 0.13 * speed : 0, t, 0.08);
+  roll.f.frequency.setTargetAtTime(450 + 1100 * speed, t, 0.1);
+}
+
+export function rollStop() {
+  if (!roll) return;
+  const r = roll; roll = null;
+  r.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+  setTimeout(() => { try { r.src.stop(); } catch {} }, 300);
+}
+
+export function tick(vol = 0.06) {
+  if (!ctx) return;
+  noise(ctx.currentTime, 0.025, { freq: 2600 + Math.random() * 800, q: 4, gain: vol });
+}
+
+export function drop() {
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  [0, 0.12, 0.22, 0.3, 0.37, 0.42].forEach((d, i) =>
+    noise(t0 + d, 0.06, { freq: 1800 + Math.random() * 600, q: 2.5, gain: 0.3 - i * 0.04 }));
+}
+
+export function clack() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(t, 0.12, { freq: 1200, q: 1.5, gain: 0.35 });
+  tone(t, 180, 0.1, { gain: 0.12 });
+}
+
+export function hit() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(t, 0.08, { type: 'highpass', freq: 1500, q: 0.7, gain: 0.5 });
+  tone(t, 140, 0.15, { type: 'triangle', gain: 0.35 });
+  tone(t, 900, 0.05, { type: 'square', gain: 0.05 });
+}
+
+export function whoosh() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2;
+  f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(2500, t + 0.15);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+  src.connect(f).connect(g).connect(sfxBus); src.start(t); src.stop(t + 0.2);
+}
+
+export function boing() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const o = ctx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.45);
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 18;
+  const lg = ctx.createGain(); lg.gain.value = 25; lfo.connect(lg).connect(o.frequency);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+  o.connect(g).connect(sfxBus); o.start(t); lfo.start(t); o.stop(t + 0.55); lfo.stop(t + 0.55);
+}
+
+export function bonk() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 520, 0.12, { type: 'square', gain: 0.08 });
+  tone(t + 0.05, 260, 0.18, { type: 'triangle', gain: 0.15 });
+}
