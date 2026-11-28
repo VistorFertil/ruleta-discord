@@ -265,8 +265,8 @@ header .right { display: flex; align-items: center; gap: 8px; }
 }
 
 /* ---------- Modo caos ---------- */
-#chaosLayer { position: absolute; inset: -15%; width: 130%; height: 130%; pointer-events: none; z-index: 2; }
-#chaosLayer.chaos { pointer-events: auto; cursor: none; touch-action: none; }
+#chaosLayer { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 40; }
+body.chaos-on { cursor: none; touch-action: none; }
 .croupier.away { opacity: 0; }
 .speech.float { position: fixed; margin: 0; z-index: 60; pointer-events: none; max-width: 230px; }
 .phase.chaos { background: rgba(220, 120, 20, .45); animation: pulse .8s ease-in-out infinite alternate; }
