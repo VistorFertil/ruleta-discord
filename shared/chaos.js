@@ -9,6 +9,7 @@ export const CHAOS = {
   croupierReach: 0.15,  // el croupier empuja bates a esta distancia
   stunHit: 1000,        // ms aturdido si otro te pega fuerte
   stunPush: 1400,       // ms aturdido si el croupier te empuja
+  stunCroupier: 2200,   // ms aturdido el elefante si la bola lo golpea
   maxSpin: 16000,       // tope del giro (después la bola se asienta sola)
 };
 
@@ -18,14 +19,15 @@ export const GEO = {
   track: 0.84,          // la pista inclinada empieza aquí
   rest: 0.67,           // centro de los bolsillos
   cone: 0.56,           // cono central
-  diamondRho: 0.835,    // deflectores metálicos
-  diamondR: 0.03,
+  diamondRho: 0.885,    // deflectores metálicos
+  diamondR: 0.028,
   diamonds: 12,
   diamondOffset: 0.13,
   frets: 37,
 };
 export const BALL_R = 0.032;
-export const diamondPsi = (k) => (k * Math.PI * 2) / GEO.diamonds + GEO.diamondOffset;
+// Cada deflector queda centrado sobre un bolsillo (giran con la rueda)
+export const diamondPsi = (k) => (Math.round((k * GEO.frets) / GEO.diamonds) * Math.PI * 2) / GEO.frets;
 
 export const BAT = {
   L: 0.21,              // largo del bate
