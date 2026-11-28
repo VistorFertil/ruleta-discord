@@ -109,6 +109,10 @@ wss.on('connection', (ws) => {
     if (!room) return;
 
     // Modo caos: bates durante el giro (sin respuesta, se ven en los frames)
+    if (msg.t === 'shoot') {
+      if (Array.isArray(msg.d)) room.shoot(ws.userId, msg.d.slice(0, 3));
+      return;
+    }
     if (msg.t === 'bat' || msg.t === 'swing') {
       const now = Date.now();
       if (msg.t === 'bat' && now - (ws.lastBat || 0) < 25) return;
