@@ -85,6 +85,9 @@ export class Chaos {
     } else if (e.type === 'push') {
       this.croupier.pushAt = now;
       this.fx.push({ kind: 'push', x: e.x, y: e.y - 0.22, t: now, text: '¡FUERA!' });
+    } else if (e.type === 'respin') {
+      this.croupier.respinAt = now;
+      this.fx.push({ kind: 'push', x: this.croupier.x, y: this.croupier.y - 0.22, t: now, text: '¡A girar!' });
     } else if (e.type === 'ehit') {
       this.fx.push({ kind: 'push', x: e.x, y: e.y - 0.22, t: now, text: '¡AY!' });
     } else if (e.type === 'throw') {
@@ -273,6 +276,10 @@ export class Chaos {
       let size = baseSize * (1 + 0.25 * pushK + (f.hold ? 0.12 : 0.18 * throwK));
       let px = cp.x, py = cp.y, bob = Math.sin(now / 90) * R * 0.012;
       let tilt = f.hold ? -0.45 + Math.sin(now / 70) * 0.06 : Math.sin(now / 160) * 0.12 + pushK * 0.4 + throwK * 0.7;
+      if (this.croupier.respinAt && now - this.croupier.respinAt < 1500 && !f.cs) {
+        const sr = now - this.croupier.respinAt;
+        if (sr > 500) { tilt = 0.25 + Math.sin(sr / 85) * 0.22; size *= 1.08; }
+      }
       if (f.cs) tilt = Math.sin(now / 90) * 0.3;
       if (f.hold && home && wk < 1) {
         // caminando: va del sitio de croupier al borde de la rueda, saltando
