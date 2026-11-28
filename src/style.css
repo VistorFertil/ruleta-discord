@@ -206,6 +206,7 @@ main {
   .players { max-height: 200px; }
   .chip { width: 42px; height: 42px; font-size: 12px; }
 }
+
 /* ---------- Extras: audio, ALL IN, croupier ---------- */
 header .right { display: flex; align-items: center; gap: 8px; }
 .icon {
@@ -262,10 +263,12 @@ header .right { display: flex; align-items: center; gap: 8px; }
   header .right { gap: 5px; }
   .icon { width: 30px; height: 30px; font-size: 14px; }
 }
+
 /* ---------- Modo caos ---------- */
 #chaosLayer { position: absolute; inset: -15%; width: 130%; height: 130%; pointer-events: none; z-index: 2; }
 #chaosLayer.chaos { pointer-events: auto; cursor: none; touch-action: none; }
-.croupier.away { opacity: .25; transform: scale(.9); transition: opacity .3s, transform .3s; }
+.croupier.away { opacity: 0; }
+.speech.float { position: fixed; margin: 0; z-index: 60; pointer-events: none; max-width: 230px; }
 .phase.chaos { background: rgba(220, 120, 20, .45); animation: pulse .8s ease-in-out infinite alternate; }
 @keyframes pulse { from { box-shadow: 0 0 0 rgba(255,180,60,0); } to { box-shadow: 0 0 14px rgba(255,180,60,.7); } }
 
@@ -293,3 +296,24 @@ header .right { display: flex; align-items: center; gap: 8px; }
 .a3-exit { position: absolute; right: 14px; bottom: 14px; font: inherit; font-weight: 700; color: var(--ink); background: rgba(0,0,0,.55); border: 1px solid rgba(217,182,92,.7); padding: 9px 14px; border-radius: 8px; cursor: pointer; }
 .a3-joy { position: absolute; left: 24px; bottom: 24px; width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); touch-action: none; }
 .a3-knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,255,255,.55); }
+
+/* ---------- Estadísticas y clasificación ---------- */
+.stats { width: 100%; max-width: 420px; font-size: 12px; background: rgba(0,0,0,.28); border-radius: 10px; padding: 8px 10px; }
+.st-title { font-size: 11px; letter-spacing: .15em; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
+.st-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #222; }
+.st-bar i { display: block; height: 100%; }
+.st-bar i.red { background: var(--red); } .st-bar i.green { background: var(--green); } .st-bar i.black { background: #3a3a3a; }
+.st-legend { display: flex; justify-content: space-between; margin: 4px 0 8px; opacity: .85; }
+.st-row { display: flex; align-items: center; gap: 5px; margin-top: 5px; flex-wrap: wrap; }
+.st-row b { width: 86px; font-weight: 600; opacity: .8; }
+.st-row .h { position: relative; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.st-row .h small { position: absolute; right: -5px; bottom: -5px; font-size: 9px; background: #111; border: 1px solid #555; border-radius: 8px; padding: 0 3px; line-height: 12px; }
+.players h3.sub { margin-top: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.tabs button { font: inherit; font-size: 11px; padding: 4px 8px; border-radius: 12px; border: 1px solid rgba(217,182,92,.4); background: transparent; color: var(--ink); cursor: pointer; }
+.tabs button.active { background: var(--gold); color: #2b1a00; font-weight: 700; }
+.board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.board li { display: grid; grid-template-columns: 22px 1fr auto; gap: 6px; align-items: center; }
+.board .rk { color: var(--gold); font-weight: 800; }
+.board .bname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board li.muted { display: block; opacity: .6; }
