@@ -10,7 +10,7 @@ export const CHAOS = {
   stunHit: 1000,        // ms aturdido si otro te pega fuerte
   stunPush: 1400,       // ms aturdido si el croupier te empuja
   stunCroupier: 2200,   // ms aturdido el elefante si la bola lo golpea
-  maxSpin: 16000,       // tope del giro (después la bola se asienta sola)
+  maxSpin: 180000,      // seguro: la bola gira hasta asentarse, sin límite práctico
 };
 
 // Geometría de la rueda (misma que dibuja drawWheel)
