@@ -38,6 +38,6 @@ export function betWins(kind, value, result) {
 
 export const PHASE_MS = {
   betting: 20000,
-  spinning: 8000,
+  spinning: 16000, // tope; el giro termina cuando la bola cae
   result: 6000,
 };
