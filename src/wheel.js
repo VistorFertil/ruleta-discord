@@ -9,31 +9,18 @@ export function restAngle(n) {
   return -WHEEL.indexOf(n) * SEG;
 }
 
-const easeOut = (p) => 1 - Math.pow(1 - p, 3);
-const easeOutQuart = (p) => 1 - Math.pow(1 - p, 4);
-const clamp = (p) => Math.max(0, Math.min(1, p));
-
-// Calcula rotación de rueda y posición de bola para un instante dado
-export function wheelPose(state, now) {
+// Calcula rotación de rueda y posición de bola para un instante dado.
+// Durante el giro la pose viene en vivo del servidor (modo caos).
+export function wheelPose(state, now, live) {
   if (!state) return { rot: 0, ball: null };
-  const last = state.history[0] ?? 0;
-
   if (state.phase === 'spinning') {
-    const from = restAngle(state.prev);
-    const to = restAngle(state.result);
-    let delta = (to - from) % TAU;
-    if (delta > 0) delta -= TAU;
-    delta -= 5 * TAU;
-    const p = clamp((now - state.startedAt) / (state.endsAt - state.startedAt));
-    const rot = from + delta * easeOut(p);
-    // La bola gira en sentido contrario y cae al bolsillo al final
-    const ballAngle = 9 * TAU * (1 - easeOutQuart(p));
-    const drop = clamp((p - 0.72) / 0.22);
-    return { rot, ball: { angle: ballAngle, radius: 1 - drop } };
+    const p = live?.pose(now);
+    if (p) return p;
   }
-
-  const n = state.phase === 'result' ? state.result : last;
-  return { rot: restAngle(n), ball: state.history.length || state.phase === 'result' ? { angle: 0, radius: 0 } : null };
+  const rot = state.wheelRot ?? 0;
+  const n = state.phase === 'result' ? state.result : state.history[0];
+  if (n == null) return { rot, ball: null };
+  return { rot, ball: { angle: rot + WHEEL.indexOf(n) * SEG, radius: 0 } };
 }
 
 export function drawWheel(ctx, rot, ball) {
