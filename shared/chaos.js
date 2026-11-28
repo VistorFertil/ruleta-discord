@@ -30,12 +30,12 @@ export const diamondPsi = (k) => (k * Math.PI * 2) / GEO.diamonds + GEO.diamondO
 export const BAT = {
   L: 0.21,              // largo del bate
   r: 0.026,             // radio de colisión
-  kp: 190,              // resorte mango -> cursor
-  kd: 27,
+  kp: 75,              // resorte mango -> cursor
+  kd: 11,
   damp: 2.6,            // fricción del giro
   align: 1.6,           // el bate tiende a quedar "arrastrado" detrás de la mano
   maxOm: 26,
-  reach: 1.12,          // hasta dónde llega la mano
+  reach: 6,             // hasta dónde llega la mano (toda la pantalla)
 };
 
 // Un paso de física del bate: el mango sigue al cursor con un resorte y la varilla
