@@ -4,7 +4,7 @@ import pg from 'pg';
 import { START_BALANCE } from '../shared/roulette.js';
 
 const url = process.env.DATABASE_URL;
-const pool = url
+export const pool = url
   ? new pg.Pool({
       connectionString: url,
       ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false },
@@ -85,4 +85,14 @@ export async function flush() {
 export async function close() {
   await flush();
   await pool?.end();
+}
+
+// Jugadores con más fichas (para la clasificación)
+export async function top(n = 5) {
+  if (pool) {
+    await init();
+    const r = await pool.query('SELECT name, balance FROM wallets ORDER BY balance DESC LIMIT $1', [n]);
+    return r.rows.map((x) => ({ name: x.name, v: Number(x.balance) }));
+  }
+  return [...cache.values()].filter((w) => !w.id.startsWith('guest-')).sort((a, b) => b.balance - a.balance).slice(0, n).map((w) => ({ name: w.name, v: w.balance }));
 }
