@@ -201,7 +201,7 @@ function onPhase(prev) {
     if (prev) say(pick(['¡Hagan sus apuestas!', 'Fichas al paño, señores.', 'Nueva ronda, ¡a apostar!', '¿Quién se atreve con un pleno?']));
   } else if (state.phase === 'spinning') {
     $('croupier').classList.add('spinning');
-    say(pick(['¡No va más!', 'Rien ne va plus…', '¡Gira, gira!']));
+    say(pick(['¡No va más!', '¡Se cierran las apuestas!', '¡Gira, gira!']));
     const dur = (state.endsAt - state.startedAt) / 1000;
     sound.spin(dur, Math.max(0, (now - state.startedAt) / 1000));
   } else if (state.phase === 'result') {
