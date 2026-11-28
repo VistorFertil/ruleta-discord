@@ -33,6 +33,7 @@ export class Spin {
     this.hold = true;             // el croupier sostiene la bola
     this.releaseAt = now + CHAOS.hold;
     this.releasedAt = 0;
+    this.enterAt = 0;
     this.respin = null;           // el elefante vuelve a girar la rueda si se frena
     this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0, stunUntil: 0 };
     this.freeUntil = 0;           // tras un golpe la bola rueda libre un rato
@@ -141,7 +142,10 @@ export class Spin {
       const fr0 = clamp((this.freeUntil - now) / 1600, 0, 1);
       const w = (1 - s) * (1 - 0.85 * fr0);
       if (w > 0) {
-        const wd = elapsed > 14000 ? WHEEL_DRAG * 5 : elapsed > 8000 ? WHEEL_DRAG * 3 : WHEEL_DRAG;   // con el tiempo la rueda termina arrastrando a la bola
+        // al caer a los bolsillos la bola rebota libre un rato; si tarda demasiado, la rueda la va arrastrando
+        if (!this.enterAt) this.enterAt = now;
+        const since = now - this.enterAt;
+        const wd = WHEEL_DRAG * (since < 4500 ? 0.3 : since < 8000 ? 1 : since < 14000 ? 3 : 5);   // con el tiempo la rueda termina arrastrando a la bola
         ax += w * -wd * (B.vx - wvx);
         ay += w * -wd * (B.vy - wvy);
         const a = Math.atan2(B.x, -B.y);
@@ -157,6 +161,7 @@ export class Spin {
     }
 
     const prevA = Math.atan2(B.x, -B.y);
+    if (rho > 0.86) this.enterAt = 0;
     B.x += B.vx * h; B.y += B.vy * h;
 
     // vertical: hops sobre divisores y deflectores
@@ -165,9 +170,9 @@ export class Spin {
       B.z += B.vz * h;
       if (B.z <= 0) {
         B.z = 0;
-        if (B.vz < -0.12) {
+        if (B.vz < -0.08) {
           this.emit({ type: 'bounce', s: +Math.min(1, -B.vz / 0.6).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'bounce', 120, now);
-          B.vz = -B.vz * 0.42;
+          B.vz = -B.vz * 0.55;
         } else B.vz = 0;
       }
     }
@@ -190,10 +195,10 @@ export class Spin {
           const av = Math.abs(vrt);
           if (av > 0.6) {
             this.emit({ type: 'fret', s: +Math.min(1, av / 6).toFixed(2) }, 'fret', 60, now);
-            if (av > 1.7 && B.z < 0.02) {
+            if (av > 0.7 && B.z < 0.02) {
               // rebota contra el divisor
-              B.vx -= 1.4 * vrt * tx; B.vy -= 1.4 * vrt * ty;
-              B.vz = Math.max(B.vz, 0.22);
+              B.vx -= 1.7 * vrt * tx; B.vy -= 1.7 * vrt * ty;
+              B.vz = Math.max(B.vz, 0.3);
               const ex = (f1 > f0 ? -1 : 1) * 0.004;
               B.x += tx * ex; B.y += ty * ex;
             } else {
