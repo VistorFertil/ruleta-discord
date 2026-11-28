@@ -310,3 +310,14 @@ export function bonk() {
   tone(t, 520, 0.12, { type: 'square', gain: 0.08 });
   tone(t + 0.05, 260, 0.18, { type: 'triangle', gain: 0.15 });
 }
+
+export function shot() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(t, 0.1, { type: 'bandpass', freq: 1800, q: 0.6, gain: 0.45 });
+  const o = ctx.createOscillator(); o.type = 'square';
+  o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(120, t + 0.12);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+  o.connect(g).connect(sfxBus); o.start(t); o.stop(t + 0.16);
+}
