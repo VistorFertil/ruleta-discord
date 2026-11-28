@@ -206,3 +206,59 @@ main {
   .players { max-height: 200px; }
   .chip { width: 42px; height: 42px; font-size: 12px; }
 }
+/* ---------- Extras: audio, ALL IN, croupier ---------- */
+header .right { display: flex; align-items: center; gap: 8px; }
+.icon {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid rgba(217,182,92,.6); background: rgba(0,0,0,.35);
+  color: var(--gold); font-size: 16px; cursor: pointer; padding: 0;
+}
+.icon.off { opacity: .4; text-decoration: line-through; }
+
+.chip-all {
+  width: auto; min-width: 70px; padding: 0 10px; border-radius: 26px;
+  background: linear-gradient(135deg, #f6d36b, #b8821e);
+  color: #3a2200; border-color: #fff6d0; letter-spacing: .05em;
+}
+
+.croupier-row { display: flex; align-items: flex-end; gap: 10px; min-height: 120px; margin-bottom: -6px; }
+.croupier { width: 120px; height: 120px; flex: none; overflow: visible; filter: drop-shadow(0 4px 6px rgba(0,0,0,.5)); }
+.croupier .ear { transform-box: fill-box; }
+.croupier .ear-l { transform-origin: right center; }
+.croupier .ear-r { transform-origin: left center; }
+.croupier .trunk { transform-box: fill-box; transform-origin: 20% 0%; }
+.croupier .arm-r { transform-box: fill-box; transform-origin: top center; }
+.croupier.talk { animation: bob .35s ease-in-out 3; }
+.croupier.talk .ear-l { animation: flapL .35s ease-in-out 3; }
+.croupier.talk .ear-r { animation: flapR .35s ease-in-out 3; }
+.croupier.spinning .trunk { animation: trunk 1s ease-in-out infinite; }
+.croupier.spinning .arm-r { animation: wave .6s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-4px); } }
+@keyframes flapL { 50% { transform: rotate(-10deg); } }
+@keyframes flapR { 50% { transform: rotate(10deg); } }
+@keyframes trunk { 50% { transform: rotate(8deg); } }
+@keyframes wave { 50% { transform: rotate(-25deg); } }
+
+.speech {
+  position: relative;
+  margin-bottom: 60px;
+  padding: 8px 14px;
+  background: #f3ead2; color: #2b1a00;
+  border-radius: 14px; font-weight: 700; font-size: 14px;
+  box-shadow: 0 3px 8px rgba(0,0,0,.4);
+  max-width: 100%;
+}
+.speech::before {
+  content: ''; position: absolute; left: -8px; bottom: 10px;
+  border: 8px solid transparent; border-right-color: #f3ead2; border-left: 0;
+}
+.speech.pop { animation: pop .25s ease-out; }
+
+@media (max-width: 900px) {
+  .croupier { width: 84px; height: 84px; }
+  .croupier-row { min-height: 84px; }
+  .speech { font-size: 12px; margin-bottom: 38px; }
+  .chip-all { min-width: 60px; }
+  header .right { gap: 5px; }
+  .icon { width: 30px; height: 30px; font-size: 14px; }
+}
