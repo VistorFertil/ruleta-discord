@@ -2,6 +2,7 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { colorOf, betWins, START_BALANCE } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
 import * as sound from './audio.js';
+import { Chaos } from './chaos.js';
 import './style.css';
 
 const CLIENT_ID = import.meta.env.VITE_DISCORD_CLIENT_ID;
@@ -21,6 +22,12 @@ let prevChip = 25;
 let prevPhaseKey = null;
 let hurrySaid = false;
 let allInSaid = new Set();
+let chaos = null;
+let lastChaosSay = 0;
+let ballOnTrack = true;
+let ballLocked = false;
+let tickAcc = 0;
+let lastFrameT = 0;
 
 // ---------- Conexión ----------
 
@@ -67,7 +74,9 @@ function connect(join) {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') me = m.you;
-    else if (m.t === 'state') {
+    else if (m.t === 'spin') {
+      if (state?.phase === 'spinning') chaos.onFrame(m);
+    } else if (m.t === 'state') {
       clockOffset = m.serverNow - Date.now();
       state = m;
       const key = `${m.phase}:${m.startedAt}`;
@@ -76,6 +85,7 @@ function connect(join) {
         prevPhaseKey = key;
         onPhase(prev);
       }
+      if (m.phase === 'spinning' && m.spin && !chaos.frame) chaos.onFrame(m.spin);
       render();
       croupierTick();
     } else if (m.t === 'error') {
@@ -195,17 +205,24 @@ function say(text) {
 function onPhase(prev) {
   const mine = state.players.find((p) => p.id === me);
   const now = serverNow();
+  if (state.phase !== 'spinning') {
+    chaos.stop();
+    sound.rollStop();
+    $('croupier').classList.remove('away');
+  }
   if (state.phase === 'betting') {
     hurrySaid = false;
     allInSaid = new Set();
     if (prev) say(pick(['¡Hagan sus apuestas!', 'Fichas al paño, señores.', 'Nueva ronda, ¡a apostar!', '¿Quién se atreve con un pleno?']));
   } else if (state.phase === 'spinning') {
-    $('croupier').classList.add('spinning');
-    say(pick(['¡No va más!', '¡Se cierran las apuestas!', '¡Gira, gira!']));
-    const dur = (state.endsAt - state.startedAt) / 1000;
-    sound.spin(dur, Math.max(0, (now - state.startedAt) / 1000));
+    chaos.start();
+    sound.rollStart();
+    ballOnTrack = true;
+    ballLocked = false;
+    tickAcc = 0;
+    $('croupier').classList.add('away');
+    say(pick(['¡No va más! Y ojo con los bates…', '¡Se cierran las apuestas! Voy a cuidar la bola.', '¡A los bates! Pero yo protejo la rueda.']));
   } else if (state.phase === 'result') {
-    $('croupier').classList.remove('spinning');
     const n = state.result;
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
     const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
@@ -234,6 +251,50 @@ function croupierTick() {
       say(`¡${p.name} va ALL IN con ${onTable.toLocaleString('es-CL')}!`);
     }
   }
+}
+
+function chaosEvent(e) {
+  const name = (id) => (id === me ? 'tú' : state?.players.find((p) => p.id === id)?.name || 'alguien');
+  const t = performance.now();
+  const canSay = t - lastChaosSay > 900;
+  if (e.type === 'myswing') return sound.whoosh();
+  if (e.type === 'hit') {
+    sound.hit();
+    if (canSay) { lastChaosSay = t; say(e.by === me ? '¡Eh! ¡Deja esa bola tranquila!' : `¡${name(e.by)} le dio a la bola!`); }
+  } else if (e.type === 'push') {
+    sound.boing();
+    lastChaosSay = t;
+    say(e.who === me ? '¡Fuera de mi mesa!' : `¡Fuera de mi mesa, ${name(e.who)}!`);
+  } else if (e.type === 'bonk') {
+    sound.bonk();
+    if (canSay) {
+      lastChaosSay = t;
+      if (e.who === me) say(`¡${name(e.by)} te noqueó!`);
+      else if (e.by === me) say(`¡Noqueaste a ${name(e.who)}!`);
+      else say(`¡${name(e.by)} noqueó a ${name(e.who)}!`);
+    }
+  } else if (e.type === 'block') {
+    sound.bonk();
+    if (canSay) { lastChaosSay = t; say(pick(['¡Ni lo intentes!', '¡Bloqueado!', 'Por aquí no pasas.'])); }
+  }
+}
+
+// Sonido de la bola en vivo según su velocidad real
+function chaosAudio(now) {
+  const f = chaos.frame;
+  if (!f || state?.phase !== 'spinning') return;
+  const t = performance.now();
+  const dt = lastFrameT ? Math.min(0.1, (t - lastFrameT) / 1000) : 0;
+  lastFrameT = t;
+  const onTrack = !f.locked && f.r >= 0.999;
+  sound.rollUpdate(chaos.ballSpeed(), onTrack);
+  if (onTrack) {
+    tickAcc += (Math.abs(f.w - f.rw) * dt) / ((Math.PI * 2) / 37);
+    if (tickAcc >= 1) { tickAcc %= 1; sound.tick(0.03 + 0.05 * chaos.ballSpeed()); }
+  }
+  if (ballOnTrack && !onTrack && !f.locked) sound.drop();
+  ballOnTrack = onTrack;
+  if (f.locked && !ballLocked) { ballLocked = true; sound.clack(); }
 }
 
 const betKey = (kind, value) => `${kind}:${value ?? ''}`;
@@ -319,8 +380,10 @@ function render() {
 const ctx = $('wheel').getContext('2d');
 function frame() {
   const now = serverNow();
-  const { rot, ball } = wheelPose(state, now);
+  const { rot, ball } = wheelPose(state, now, chaos);
   drawWheel(ctx, rot, ball);
+  chaos.draw();
+  chaosAudio(now);
 
   if (state) {
     const left = Math.max(0, Math.ceil((state.endsAt - now) / 1000));
@@ -329,8 +392,9 @@ function frame() {
       ph.textContent = `Hagan sus apuestas · ${left}s`;
       ph.className = `phase open ${left <= 5 ? 'hurry' : ''}`;
     } else if (state.phase === 'spinning') {
-      ph.textContent = 'No va más';
-      ph.className = 'phase closed';
+      if (chaos.frame?.locked) ph.textContent = 'No va más';
+      else ph.textContent = chaos.myStun() ? '¡Aturdido!' : '¡A los bates! Clic en la bola';
+      ph.className = 'phase closed chaos';
     } else {
       ph.textContent = `Próxima ronda en ${left}s`;
       ph.className = 'phase closed';
@@ -368,6 +432,16 @@ function toast(msg) {
 }
 
 buildTable();
+chaos = new Chaos($('chaosLayer'), {
+  send,
+  serverNow,
+  me: () => me,
+  nameOf: (id) => state?.players.find((p) => p.id === id)?.name || '?',
+  colorOf: hue,
+  onEvent: chaosEvent,
+});
+chaos.setElephant($('croupier'));
+window.__ruleta = { chaos }; // útil para depurar desde la consola
 window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 requestAnimationFrame(frame);
 start().catch((e) => {
