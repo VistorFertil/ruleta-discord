@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room } from './game.js';
 import * as wallets from './wallets.js';
+import * as stats from './stats.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const CLIENT_ID = process.env.VITE_DISCORD_CLIENT_ID;
@@ -97,6 +98,7 @@ wss.on('connection', (ws) => {
         ws.room = room;
         ws.userId = user.id;
         send({ t: 'welcome', you: user.id });
+        send(stats.snapshot());
         broadcast(room);
       } catch (e) {
         send({ t: 'error', msg: e.message, fatal: true });
@@ -108,18 +110,18 @@ wss.on('connection', (ws) => {
     const room = ws.room;
     if (!room) return;
 
-    // Modo caos: bates durante el giro (sin respuesta, se ven en los frames)
+    // Modo caos: cursor del bate (2D), posición (3D) y disparos (3D); sin respuesta, se ven en los frames
     if (msg.t === 'shoot') {
       if (Array.isArray(msg.d)) room.shoot(ws.userId, msg.d.slice(0, 3));
       return;
     }
-    if (msg.t === 'bat' || msg.t === 'swing') {
+    if (msg.t === 'bat' || msg.t === 'pos') {
       const now = Date.now();
-      if (msg.t === 'bat' && now - (ws.lastBat || 0) < 25) return;
+      if (now - (ws.lastBat || 0) < 20) return;
       ws.lastBat = now;
       const x = Number(msg.x), y = Number(msg.y);
       if (msg.t === 'bat') room.moveBat(ws.userId, x, y);
-      else room.swing(ws.userId, x, y);
+      else room.setPos(ws.userId, x, y);
       return;
     }
 
@@ -141,27 +143,35 @@ wss.on('connection', (ws) => {
   });
 });
 
-// Reloj de rondas y física (20 veces por segundo; frames del giro a ~15 fps)
+// Estadísticas y clasificación a todos los de la mesa
+async function broadcastStats(room) {
+  await stats.refresh();
+  const data = JSON.stringify(stats.snapshot());
+  for (const c of wss.clients) if (c.room === room && c.readyState === 1) c.send(data);
+}
+
+// Reloj de rondas y física (20 veces por segundo; un frame del giro por cada paso)
 let lastLoop = Date.now();
-let loopCount = 0;
 setInterval(() => {
   const now = Date.now();
   const dt = Math.min(0.1, (now - lastLoop) / 1000);
   lastLoop = now;
-  loopCount++;
   for (const [id, room] of rooms) {
     if (room.onlineCount === 0) {
       if (now - room.lastActive > 30 * 60 * 1000) rooms.delete(id);
       continue;
     }
     room.step(dt, now);
-    if (room.spin && loopCount % 3 !== 0) {
+    if (room.spin) {
       const data = JSON.stringify(room.spin.frame(now));
       for (const c of wss.clients) if (c.room === room && c.readyState === 1) c.send(data);
     }
     if (room.tick(now)) {
       broadcast(room);
-      if (room.phase === 'result') wallets.flush();
+      if (room.phase === 'result') {
+        wallets.flush();
+        broadcastStats(room);
+      }
     }
   }
 }, 50);
@@ -177,6 +187,10 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
 wallets.init().then(
   () => console.log(wallets.persistent ? 'Fichas guardadas en Postgres' : 'Sin DATABASE_URL: las fichas se pierden al reiniciar'),
   (e) => console.error('Error conectando a la base de datos:', e.message),
+);
+stats.init().then(
+  () => console.log('Estadísticas listas'),
+  (e) => console.error('Error cargando estadísticas:', e.message),
 );
 
 server.listen(PORT, () => {
