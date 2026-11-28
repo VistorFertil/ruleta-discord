@@ -85,6 +85,8 @@ export class Chaos {
     } else if (e.type === 'push') {
       this.croupier.pushAt = now;
       this.fx.push({ kind: 'push', x: e.x, y: e.y - 0.22, t: now, text: '¡FUERA!' });
+    } else if (e.type === 'ehit') {
+      this.fx.push({ kind: 'push', x: e.x, y: e.y - 0.22, t: now, text: '¡AY!' });
     } else if (e.type === 'throw') {
       this.croupier.throwAt = now;
     }
@@ -110,7 +112,7 @@ export class Chaos {
     }
     let x = f.bx + f.bvx * dt, y = f.by + f.bvy * dt;
     const r = Math.hypot(x, y) || 1e-6;
-    const rc = clamp(r, GEO.cone + 0.032, GEO.wall - 0.032);
+    const rc = clamp(r, f.bz > 0.03 ? 0 : GEO.cone + 0.032, GEO.wall - 0.032);
     x *= rc / r; y *= rc / r;
     return { rot, ball: { x, y, z: f.hold ? f.bz : Math.max(0, f.bz) }, speed: Math.hypot(f.bvx, f.bvy), rho: rc, hold: f.hold };
   }
@@ -204,7 +206,7 @@ export class Chaos {
   }
 
   toScreen(g, x, y, size) {
-    return { x: (g.cx + x * g.R) / g.dpr, y: (g.cy + y * g.R) / g.dpr, size: size * g.R / g.dpr };
+    return { x: (g.cx + x * g.R) / g.dpr, y: (g.cy + y * g.R) / g.dpr, size: size / g.dpr };
   }
 
   // Termina el paseo de vuelta a su sitio y entrega la escena al elefante del DOM
@@ -271,6 +273,7 @@ export class Chaos {
       let size = baseSize * (1 + 0.25 * pushK + (f.hold ? 0.12 : 0.18 * throwK));
       let px = cp.x, py = cp.y, bob = Math.sin(now / 90) * R * 0.012;
       let tilt = f.hold ? -0.45 + Math.sin(now / 70) * 0.06 : Math.sin(now / 160) * 0.12 + pushK * 0.4 + throwK * 0.7;
+      if (f.cs) tilt = Math.sin(now / 90) * 0.3;
       if (f.hold && home && wk < 1) {
         // caminando: va del sitio de croupier al borde de la rueda, saltando
         size = home.size + (baseSize / R - home.size) * ease;
@@ -295,6 +298,17 @@ export class Chaos {
       ctx.rotate(tilt);
       ctx.drawImage(this.elephant, -size / 2, -size * 0.6, size, size);
       ctx.restore();
+      if (f.cs) {
+        ctx.save();
+        ctx.font = `900 ${Math.round(R * 0.07)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffe48a';
+        for (let i = 0; i < 3; i++) {
+          const a = now / 220 + (i * TAU) / 3;
+          ctx.fillText('✦', px * R + Math.cos(a) * size * 0.28, py * R - size * 0.55 + Math.sin(a) * size * 0.08);
+        }
+        ctx.restore();
+      }
     }
 
     // Jugadores: los demás suavizados, el mío simulado localmente
