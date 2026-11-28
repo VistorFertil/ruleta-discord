@@ -38,8 +38,15 @@ export class Chaos {
   setElephant(svgEl) {
     const xml = new XMLSerializer().serializeToString(svgEl);
     const img = new Image();
+    img.onload = () => {
+      // se rasteriza una sola vez: dibujar el SVG en cada cuadro es lento
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      c.getContext('2d').drawImage(img, 0, 0, 256, 256);
+      c.complete = true;
+      this.elephant = c;
+    };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
-    this.elephant = img;
   }
 
   start() {
@@ -51,13 +58,13 @@ export class Chaos {
     this.croupier = { x: 0, y: 0, pushAt: 0, throwAt: 0 };
     this.walk0 = 0;
     this.ret = null;
-    this.canvas.classList.add('chaos');
+    document.body.classList.add('chaos-on');
   }
 
   stop() {
     if (this.active && this.elPos && !this.ret) this.ret = { ...this.elPos, t0: performance.now() };
     this.active = false;
-    this.canvas.classList.remove('chaos');
+    document.body.classList.remove('chaos-on');
   }
 
   onFrame(f) {
@@ -116,18 +123,27 @@ export class Chaos {
 
   // ---------- Entrada ----------
 
+  // Geometría de la rueda en la pantalla (la capa cubre toda la ventana)
+  geom() {
+    const w = this.wheelEl || (this.wheelEl = document.getElementById('wheel'));
+    const wr = w.getBoundingClientRect();
+    const dpr = this.dpr || 1;
+    return { cx: (wr.left + wr.width / 2) * dpr, cy: (wr.top + wr.height / 2) * dpr, R: (wr.width / 2) * (294 / 300) * dpr, dpr };
+  }
+
+  fit() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.round(window.innerWidth * dpr), H = Math.round(window.innerHeight * dpr);
+    this.dpr = dpr;
+    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
+  }
+
   toNorm(e) {
-    const rect = this.canvas.getBoundingClientRect();
-    const half = rect.width / 2;
-    const R = (half / 1.3) * (294 / 300); // mismo radio que drawWheel (la capa es 1.3x la rueda)
-    return {
-      x: (e.clientX - rect.left - half) / R,
-      y: (e.clientY - rect.top - rect.height / 2) / R,
-    };
+    const g = this.geom();
+    return { x: (e.clientX * g.dpr - g.cx) / g.R, y: (e.clientY * g.dpr - g.cy) / g.R };
   }
 
   bindInput() {
-    const c = this.canvas;
     const move = (e) => {
       if (!this.active) return;
       const p = this.toNorm(e);
@@ -136,8 +152,8 @@ export class Chaos {
       this.cursor = { x: p.x * k, y: p.y * k };
       this.sendCursor();
     };
-    c.addEventListener('pointermove', move);
-    c.addEventListener('pointerdown', (e) => { if (this.active) { e.preventDefault(); move(e); } });
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerdown', move, { passive: true });
   }
 
   sendCursor(force) {
@@ -173,31 +189,28 @@ export class Chaos {
   }
 
   // Posición (normalizada) y tamaño del elefante del DOM: su sitio de croupier
-  homeNorm(canvas, R) {
+  homeNorm(g) {
     if (!this.restEl) return null;
     const rc = this.restEl.getBoundingClientRect();
-    const cr = canvas.getBoundingClientRect();
-    if (!rc.width || !cr.width) return null;
-    const k = cr.width / canvas.width;          // px de pantalla por px de canvas
-    const Rpx = R * k;
+    if (!rc.width) return null;
+    const Rpx = g.R / g.dpr;
     const size = rc.width / Rpx;
+    const wx = g.cx / g.dpr, wy = g.cy / g.dpr;
     return {
-      x: (rc.left + rc.width / 2 - (cr.left + cr.width / 2)) / Rpx,
-      y: (rc.top + rc.height / 2 - (cr.top + cr.height / 2)) / Rpx + size * 0.1,
+      x: (rc.left + rc.width / 2 - wx) / Rpx,
+      y: (rc.top + rc.height / 2 - wy) / Rpx + size * 0.1,
       size,
     };
   }
 
-  toScreen(canvas, R, x, y, size) {
-    const cr = canvas.getBoundingClientRect();
-    const k = cr.width / canvas.width;
-    return { x: cr.left + cr.width / 2 + x * R * k, y: cr.top + cr.height / 2 + y * R * k, size: size * k };
+  toScreen(g, x, y, size) {
+    return { x: (g.cx + x * g.R) / g.dpr, y: (g.cy + y * g.R) / g.dpr, size: size * g.R / g.dpr };
   }
 
   // Termina el paseo de vuelta a su sitio y entrega la escena al elefante del DOM
-  drawReturn(ctx, S) {
-    const c = S / 2, R = (c / 1.3) * (294 / 300);
-    const home = this.homeNorm(ctx.canvas, R);
+  drawReturn(ctx, g) {
+    const R = g.R;
+    const home = this.homeNorm(g);
     const k = clamp((performance.now() - this.ret.t0) / 900, 0, 1);
     if (!home || !this.elephant?.complete || k >= 1) {
       this.ret = null; this.elPos = null; this.screen = null;
@@ -210,27 +223,25 @@ export class Chaos {
     const size = (R * 0.42) + (home.size * R - R * 0.42) * e;
     const now = performance.now();
     ctx.save();
-    ctx.translate(c, c);
+    ctx.translate(g.cx, g.cy);
     ctx.translate(x * R, y * R - Math.abs(Math.sin(now / 95)) * R * 0.05);
     ctx.rotate(Math.sin(now / 95) * 0.16);
-    ctx.shadowColor = 'rgba(0,0,0,.55)';
-    ctx.shadowBlur = 12;
     ctx.drawImage(this.elephant, -size / 2, -size * 0.6, size, size);
     ctx.restore();
     this.elPos = { x, y };
-    this.screen = this.toScreen(ctx.canvas, R, x, y, size);
+    this.screen = this.toScreen(g, x, y, size);
   }
 
   // ---------- Dibujo ----------
 
   draw() {
     const ctx = this.ctx || (this.ctx = this.canvas.getContext('2d'));
-    const S = ctx.canvas.width;
-    ctx.clearRect(0, 0, S, S);
-    if (!this.active && this.ret) { this.drawReturn(ctx, S); return; }
+    this.fit();
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const g = this.geom();
+    if (!this.active && this.ret) { this.drawReturn(ctx, g); return; }
     if (!this.active || !this.frame) { this.screen = null; return; }
-    const c = S / 2;
-    const R = (c / 1.3) * (294 / 300);
+    const R = g.R;
     const now = performance.now();
     const dt = this.lastDraw ? Math.min(0.05, (now - this.lastDraw) / 1000) : 0.016;
     this.lastDraw = now;
@@ -241,11 +252,11 @@ export class Chaos {
     if (this.cursor && now - this.lastSent > 150) this.sendCursor(true);
 
     ctx.save();
-    ctx.translate(c, c);
+    ctx.translate(g.cx, g.cy);
 
     // Croupier: sale de su sitio, camina a la rueda, la hace girar y lanza la bola
     const cp = this.croupier;
-    const home = this.homeNorm(ctx.canvas, R);
+    const home = this.homeNorm(g);
     let wk = 1;
     if (this.walk0 > 1) wk = clamp((now - this.walk0) / CHAOS.walkMs, 0, 1);
     const ease = wk * wk * (3 - 2 * wk);
@@ -278,12 +289,10 @@ export class Chaos {
         }
       }
       this.elPos = { x: px, y: py };
-      this.screen = this.toScreen(ctx.canvas, R, px, py, size);
+      this.screen = this.toScreen(g, px, py, size);
       ctx.save();
       ctx.translate(px * R, py * R + bob);
       ctx.rotate(tilt);
-      ctx.shadowColor = 'rgba(0,0,0,.55)';
-      ctx.shadowBlur = 12;
       ctx.drawImage(this.elephant, -size / 2, -size * 0.6, size, size);
       ctx.restore();
     }
