@@ -480,6 +480,7 @@ export class Spin {
       if (!this.active(p, now)) continue;
       activeN++;
       const d = dist(p.x, p.y, B.x, B.y);
+      if (Math.hypot(p.x, p.y) > 1.2) continue;   // solo ataca dentro de la rueda y un poco más allá
       if (d < best) { best = d; target = p; }
     }
     const tx = target ? target.x : this.c.x;
