@@ -225,6 +225,7 @@ function playBar(t, i) {
     tone(tt, f * 4, BEAT * 0.4, { type: 'sine', gain: 0.008, out: musicBus, attack: 0.002 });
   });
 }
+
 // ---------- Modo caos: bola en vivo y golpes ----------
 let roll = null;
 
@@ -320,4 +321,12 @@ export function shot() {
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
   o.connect(g).connect(sfxBus); o.start(t); o.stop(t + 0.16);
+}
+
+// Clink metálico de la bola contra un deflector
+export function ping(s = 0.5) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 1900 + Math.random() * 500, 0.09, { type: 'triangle', gain: 0.04 + 0.08 * s });
+  noise(t, 0.03, { freq: 5000, q: 3, gain: 0.05 + 0.06 * s });
 }
