@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { BET_TYPES, START_BALANCE, PHASE_MS } from '../shared/roulette.js';
+import { markDirty } from './wallets.js';
 
 const MAX_BETS_PER_ROUND = 200;
 
@@ -26,10 +27,15 @@ export class Room {
     return n;
   }
 
-  addPlayer(user) {
+  // wallet: cartera compartida entre mesas (ver wallets.js)
+  addPlayer(user, wallet) {
     let p = this.players.get(user.id);
     if (!p) {
-      p = { id: user.id, name: user.name, balance: START_BALANCE, bets: [], prevBets: [], lastWin: 0, lastBet: 0, online: 0 };
+      p = {
+        id: user.id, name: user.name, bets: [], prevBets: [], lastWin: 0, lastBet: 0, online: 0,
+        get balance() { return wallet.balance; },
+        set balance(v) { wallet.balance = v; markDirty(wallet); },
+      };
       this.players.set(user.id, p);
     }
     p.name = user.name;
