@@ -1,4 +1,5 @@
 import { WHEEL, colorOf } from '../shared/roulette.js';
+import { GEO, diamondPsi } from '../shared/chaos.js';
 
 const TAU = Math.PI * 2;
 const SEG = TAU / WHEEL.length;
@@ -20,7 +21,8 @@ export function wheelPose(state, now, live) {
   const rot = state.wheelRot ?? 0;
   const n = state.phase === 'result' ? state.result : state.history[0];
   if (n == null) return { rot, ball: null };
-  return { rot, ball: { angle: rot + WHEEL.indexOf(n) * SEG, radius: 0 } };
+  const a = rot + WHEEL.indexOf(n) * SEG;
+  return { rot, ball: { x: Math.sin(a) * GEO.rest, y: -Math.cos(a) * GEO.rest, z: 0 } };
 }
 
 export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
@@ -97,21 +99,42 @@ export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
   gold.addColorStop(1, '#b08a32');
   disc(ctx, R * 0.07, gold);
 
-  // Bola
-  if (ball) {
-    const rRest = (rNum + rIn) / 2 + R * 0.04;
-    const rSpin = (rTrack + rOut) / 2;
-    const r = rRest + (rSpin - rRest) * ball.radius;
-    const x = Math.sin(ball.angle) * r;
-    const y = -Math.cos(ball.angle) * r;
+  // Deflectores metálicos (giran con la rueda)
+  for (let k = 0; k < GEO.diamonds; k++) {
+    const th = rot + diamondPsi(k) - Math.PI / 2;
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.6)';
-    ctx.shadowBlur = 6;
-    const bg = ctx.createRadialGradient(x - 3, y - 3, 1, x, y, R * 0.035);
+    ctx.translate(Math.cos(th) * GEO.diamondRho * R, Math.sin(th) * GEO.diamondRho * R);
+    ctx.rotate(th + Math.PI / 4);
+    const d = GEO.diamondR * R * 0.95;
+    const g = ctx.createLinearGradient(-d, -d, d, d);
+    g.addColorStop(0, '#fff1c1');
+    g.addColorStop(0.5, '#d8b45a');
+    g.addColorStop(1, '#8a6a1e');
+    ctx.fillStyle = g;
+    ctx.fillRect(-d, -d, d * 2, d * 2);
+    ctx.strokeStyle = 'rgba(0,0,0,.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-d, -d, d * 2, d * 2);
+    ctx.restore();
+  }
+
+  // Bola (x, y, z normalizados; z = altura de un salto)
+  if (ball) {
+    const z = Math.min(0.3, ball.z || 0);
+    const x = ball.x * R;
+    const y = ball.y * R - z * R * 0.55;
+    ctx.save();
+    // sombra sobre la rueda
+    ctx.beginPath();
+    ctx.ellipse(ball.x * R + z * R * 0.15, ball.y * R + R * 0.012, R * 0.032, R * 0.02, 0, 0, TAU);
+    ctx.fillStyle = `rgba(0,0,0,${0.45 - z * 0.8})`;
+    ctx.fill();
+    const rb = R * 0.032 * (1 + z * 1.1);
+    const bg = ctx.createRadialGradient(x - rb * 0.35, y - rb * 0.35, 1, x, y, rb * 1.1);
     bg.addColorStop(0, '#ffffff');
     bg.addColorStop(1, '#bdbdbd');
     ctx.beginPath();
-    ctx.arc(x, y, R * 0.032, 0, TAU);
+    ctx.arc(x, y, rb, 0, TAU);
     ctx.fillStyle = bg;
     ctx.fill();
     ctx.restore();
