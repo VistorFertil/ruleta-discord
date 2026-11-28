@@ -3,6 +3,9 @@ import { colorOf, betWins, START_BALANCE } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
 import * as sound from './audio.js';
 import { Chaos } from './chaos.js';
+import { GEO } from '../shared/chaos.js';
+
+const SEG = (Math.PI * 2) / 37;
 import './style.css';
 
 const CLIENT_ID = import.meta.env.VITE_DISCORD_CLIENT_ID;
@@ -26,8 +29,9 @@ let chaos = null;
 let lastChaosSay = 0;
 let ballOnTrack = true;
 let ballLocked = false;
-let tickAcc = 0;
-let lastFrameT = 0;
+let lastFret = null;
+let statsData = null;
+let boardTab = 'rich';
 let arena = null;
 let use3D = (() => { try { return localStorage.getItem('mode3d') === '1'; } catch { return false; } })();
 
@@ -105,7 +109,10 @@ function connect(join) {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') me = m.you;
-    else if (m.t === 'spin') {
+    else if (m.t === 'stats') {
+      statsData = m;
+      renderStats();
+    } else if (m.t === 'spin') {
       if (state?.phase === 'spinning') {
         chaos.onFrame(m);
         if (arena?.active) arena.onFrame(m);
@@ -182,6 +189,7 @@ function buildTable() {
   }
   renderChips();
 
+  for (const b of $('boardTabs').children) b.addEventListener('click', () => { boardTab = b.dataset.tab; renderStats(); });
   $('mode3d').addEventListener('click', () => { sound.unlock(); setMode3D(!use3D); });
   $('mode3d').classList.toggle('on', use3D);
   $('music').addEventListener('click', () => { sound.unlock(); sound.toggleMusic(); renderAudioButtons(); });
@@ -238,6 +246,21 @@ function say(text) {
   speechTimer = setTimeout(() => c.classList.remove('talk'), 1200);
 }
 
+// El globo de texto sigue al elefante mientras camina por la mesa
+function placeSpeech() {
+  const el = $('speech');
+  const sc = chaos.screen;
+  if (!sc) {
+    if (el.classList.contains('float')) { el.classList.remove('float'); el.style.left = el.style.top = ''; }
+    return;
+  }
+  el.classList.add('float');
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const left = Math.min(Math.max(8, sc.x + sc.size * 0.45), innerWidth - w - 8);
+  el.style.left = left + 'px';
+  el.style.top = Math.max(8, sc.y - sc.size * 0.35 - h) + 'px';
+}
+
 function onPhase(prev) {
   const mine = state.players.find((p) => p.id === me);
   const now = serverNow();
@@ -245,7 +268,7 @@ function onPhase(prev) {
   if (state.phase !== 'spinning') {
     chaos.stop();
     sound.rollStop();
-    $('croupier').classList.remove('away');
+    if (!chaos.ret) $('croupier').classList.remove('away');
   }
   if (state.phase === 'betting') {
     hurrySaid = false;
@@ -257,9 +280,9 @@ function onPhase(prev) {
     if (use3D) ensureArena().then((a) => a.start());
     ballOnTrack = true;
     ballLocked = false;
-    tickAcc = 0;
+    lastFret = null;
     $('croupier').classList.add('away');
-    say(pick(['¡No va más! Y ojo con los bates…', '¡Se cierran las apuestas! Voy a cuidar la bola.', '¡A los bates! Pero yo protejo la rueda.']));
+    say('¡No va más!');
   } else if (state.phase === 'result') {
     const n = state.result;
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
@@ -296,8 +319,11 @@ function chaosEvent(e) {
   const name = (id) => (id === me ? 'tú' : state?.players.find((p) => p.id === id)?.name || 'alguien');
   const t = performance.now();
   const canSay = t - lastChaosSay > 900;
-  if (e.type === 'myswing') return sound.whoosh();
   if (e.type === 'shot') return;
+  if (e.type === 'throw') return sound.whoosh();
+  if (e.type === 'diamond') return sound.ping(e.s);
+  if (e.type === 'fret') return sound.tick(0.05 + 0.1 * e.s);
+  if (e.type === 'bounce') return sound.tick(0.08 + 0.12 * e.s);
   if (e.type === 'hit') {
     sound.hit();
     if (canSay) { lastChaosSay = t; say(e.by === me ? '¡Eh! ¡Deja esa bola tranquila!' : `¡${name(e.by)} le dio a la bola!`); }
@@ -323,17 +349,19 @@ function chaosEvent(e) {
 function chaosAudio(now) {
   const f = chaos.frame;
   if (!f || state?.phase !== 'spinning') return;
-  const t = performance.now();
-  const dt = lastFrameT ? Math.min(0.1, (t - lastFrameT) / 1000) : 0;
-  lastFrameT = t;
-  const onTrack = !f.locked && f.r >= 0.999;
+  const p = chaos.pose(now);
+  if (!p) return;
+  const onTrack = !f.locked && !f.hold && p.rho > GEO.track && p.ball.z < 0.012;
   sound.rollUpdate(chaos.ballSpeed(), onTrack);
-  if (onTrack) {
-    tickAcc += (Math.abs(f.w - f.rw) * dt) / ((Math.PI * 2) / 37);
-    if (tickAcc >= 1) { tickAcc %= 1; sound.tick(0.03 + 0.05 * chaos.ballSpeed()); }
-  }
-  if (ballOnTrack && !onTrack && !f.locked) sound.drop();
-  ballOnTrack = onTrack;
+  // divisores entre bolsillos
+  if (!f.locked && !f.hold && p.rho < 0.82 && p.ball.z < 0.02) {
+    const a = Math.atan2(p.ball.x, -p.ball.y);
+    const cell = Math.floor((a - p.rot) / SEG + 0.5);
+    if (lastFret !== null && cell !== lastFret && p.speed > 0.6) sound.tick(0.04 + 0.05 * Math.min(1, p.speed / 4));
+    lastFret = cell;
+  } else lastFret = null;
+  if (ballOnTrack && !onTrack && !f.locked && !f.hold && p.rho < GEO.track) sound.drop();
+  if (!f.hold) ballOnTrack = onTrack;
   if (f.locked && !ballLocked) { ballLocked = true; sound.clack(); }
 }
 
@@ -423,6 +451,7 @@ function frame() {
   const { rot, ball } = wheelPose(state, now, chaos);
   drawWheel(ctx, rot, ball);
   chaos.draw();
+  placeSpeech();
   chaosAudio(now);
 
   if (state) {
@@ -433,7 +462,8 @@ function frame() {
       ph.className = `phase open ${left <= 5 ? 'hurry' : ''}`;
     } else if (state.phase === 'spinning') {
       if (chaos.frame?.locked) ph.textContent = 'No va más';
-      else ph.textContent = chaos.myStun() ? '¡Aturdido!' : '¡A los bates! Clic en la bola';
+      else if (chaos.frame?.hold) ph.textContent = 'El croupier va a lanzar la bola…';
+      else ph.textContent = chaos.myStun() ? '¡Aturdido!' : 'Mueve el bate y golpea la bola';
       ph.className = 'phase closed chaos';
     } else {
       ph.textContent = `Próxima ronda en ${left}s`;
@@ -442,6 +472,38 @@ function frame() {
   }
   croupierTick();
   requestAnimationFrame(frame);
+}
+
+// ---------- Estadísticas y clasificación ----------
+
+function renderStats() {
+  if (!statsData) return;
+  const { total, counts, board } = statsData;
+  const el = $('stats');
+  if (!total) {
+    el.innerHTML = '<div class="st-title">Estadísticas</div><div class="muted">Aún no hay jugadas guardadas</div>';
+  } else {
+    let red = 0, black = 0, green = 0;
+    counts.forEach((c, n) => {
+      const col = colorOf(n);
+      if (col === 'red') red += c; else if (col === 'black') black += c; else green += c;
+    });
+    const pr = Math.round((red * 100) / total), pg = Math.round((green * 100) / total), pb = 100 - pr - pg;
+    const ranked = counts.map((c, n) => [n, c]);
+    const hot = [...ranked].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 5);
+    const cold = [...ranked].sort((a, b) => a[1] - b[1] || a[0] - b[0]).slice(0, 5);
+    const chips = (list) => list.map(([n, c]) => `<span class="h ${colorOf(n)}">${n}<small>${c}</small></span>`).join('');
+    el.innerHTML = `<div class="st-title">Últimas ${total} jugadas</div>
+      <div class="st-bar"><i class="red" style="width:${pr}%"></i><i class="green" style="width:${pg}%"></i><i class="black" style="width:${pb}%"></i></div>
+      <div class="st-legend"><span>Rojo ${pr}%</span><span>Verde ${pg}%</span><span>Negro ${pb}%</span></div>
+      <div class="st-row"><b>Más salen</b>${chips(hot)}</div>
+      <div class="st-row"><b>Menos salen</b>${chips(cold)}</div>`;
+  }
+  const rows = (board?.[boardTab] || [])
+    .map((r, i) => `<li><span class="rk">${i + 1}</span><span class="bname">${esc(r.name)}</span><b>${r.v.toLocaleString('es-CL')}</b></li>`)
+    .join('');
+  $('board').innerHTML = rows || '<li class="muted">Sin datos todavía</li>';
+  for (const b of $('boardTabs').children) b.classList.toggle('active', b.dataset.tab === boardTab);
 }
 
 // ---------- Utilidades ----------
@@ -481,6 +543,8 @@ chaos = new Chaos($('chaosLayer'), {
   onEvent: chaosEvent,
 });
 chaos.setElephant($('croupier'));
+chaos.restEl = $('croupier');
+chaos.onHome = () => $('croupier').classList.remove('away');
 window.__ruleta = { chaos, get arena() { return arena; } }; // útil para depurar desde la consola
 window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 requestAnimationFrame(frame);
