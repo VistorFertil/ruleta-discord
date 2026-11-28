@@ -28,6 +28,37 @@ let ballOnTrack = true;
 let ballLocked = false;
 let tickAcc = 0;
 let lastFrameT = 0;
+let arena = null;
+let use3D = (() => { try { return localStorage.getItem('mode3d') === '1'; } catch { return false; } })();
+
+// La arena 3D (Three.js) se carga solo cuando se usa
+async function ensureArena() {
+  if (!arena) {
+    const { Arena3D } = await import('./arena3d.js');
+    arena = new Arena3D($('arena3d'), {
+      send,
+      serverNow,
+      me: () => me,
+      nameOf: (id) => state?.players.find((p) => p.id === id)?.name || '?',
+      colorOf: hue,
+      onEvent: arenaEvent,
+    });
+  }
+  return arena;
+}
+
+function arenaEvent(e) {
+  if (e.type === 'myshot') sound.shot();
+  else if (e.type === 'exit3d') setMode3D(false);
+}
+
+function setMode3D(on) {
+  use3D = on;
+  try { localStorage.setItem('mode3d', on ? '1' : '0'); } catch {}
+  $('mode3d').classList.toggle('on', on);
+  if (!on) arena?.stop();
+  else if (state?.phase === 'spinning') ensureArena().then((a) => { a.start(); if (chaos.frame) a.onFrame({ ...chaos.frame, ev: [] }); });
+}
 
 // ---------- Conexión ----------
 
@@ -75,7 +106,10 @@ function connect(join) {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') me = m.you;
     else if (m.t === 'spin') {
-      if (state?.phase === 'spinning') chaos.onFrame(m);
+      if (state?.phase === 'spinning') {
+        chaos.onFrame(m);
+        if (arena?.active) arena.onFrame(m);
+      }
     } else if (m.t === 'state') {
       clockOffset = m.serverNow - Date.now();
       state = m;
@@ -148,6 +182,8 @@ function buildTable() {
   }
   renderChips();
 
+  $('mode3d').addEventListener('click', () => { sound.unlock(); setMode3D(!use3D); });
+  $('mode3d').classList.toggle('on', use3D);
   $('music').addEventListener('click', () => { sound.unlock(); sound.toggleMusic(); renderAudioButtons(); });
   $('sfx').addEventListener('click', () => { sound.unlock(); sound.toggleSfx(); renderAudioButtons(); });
   renderAudioButtons();
@@ -205,6 +241,7 @@ function say(text) {
 function onPhase(prev) {
   const mine = state.players.find((p) => p.id === me);
   const now = serverNow();
+  if (state.phase === 'betting') arena?.stop();
   if (state.phase !== 'spinning') {
     chaos.stop();
     sound.rollStop();
@@ -217,6 +254,7 @@ function onPhase(prev) {
   } else if (state.phase === 'spinning') {
     chaos.start();
     sound.rollStart();
+    if (use3D) ensureArena().then((a) => a.start());
     ballOnTrack = true;
     ballLocked = false;
     tickAcc = 0;
@@ -225,6 +263,7 @@ function onPhase(prev) {
   } else if (state.phase === 'result') {
     const n = state.result;
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
+    arena?.finish(n, colorOf(n));
     const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
     let line = `¡${n} ${nombre}!`;
     if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
@@ -258,6 +297,7 @@ function chaosEvent(e) {
   const t = performance.now();
   const canSay = t - lastChaosSay > 900;
   if (e.type === 'myswing') return sound.whoosh();
+  if (e.type === 'shot') return;
   if (e.type === 'hit') {
     sound.hit();
     if (canSay) { lastChaosSay = t; say(e.by === me ? '¡Eh! ¡Deja esa bola tranquila!' : `¡${name(e.by)} le dio a la bola!`); }
@@ -441,7 +481,7 @@ chaos = new Chaos($('chaosLayer'), {
   onEvent: chaosEvent,
 });
 chaos.setElephant($('croupier'));
-window.__ruleta = { chaos }; // útil para depurar desde la consola
+window.__ruleta = { chaos, get arena() { return arena; } }; // útil para depurar desde la consola
 window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 requestAnimationFrame(frame);
 start().catch((e) => {
