@@ -1,6 +1,7 @@
 import { BET_TYPES, START_BALANCE, PHASE_MS } from '../shared/roulette.js';
 import { markDirty } from './wallets.js';
 import { Spin } from './chaos.js';
+import * as stats from './stats.js';
 
 const MAX_BETS_PER_ROUND = 200;
 
@@ -106,8 +107,8 @@ export class Room {
     if (this.spin && this.players.has(id)) this.spin.moveBat(id, x, y, Date.now());
   }
 
-  swing(id, x, y) {
-    if (this.spin && this.players.has(id)) this.spin.swing(id, x, y, Date.now());
+  setPos(id, x, y) {
+    if (this.spin && this.players.has(id)) this.spin.setPos(id, x, y, Date.now());
   }
 
   shoot(id, dir) {
@@ -131,6 +132,7 @@ export class Room {
       this.wheelRot = ((this.spin.rot % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       this.spin = null;
       this.settle();
+      stats.addSpin(this.result);
       this.history.unshift(this.result);
       this.history.length = Math.min(this.history.length, 16);
       this.setPhase('result', now);
@@ -154,6 +156,7 @@ export class Room {
       p.lastWin = win;
       p.lastBet = bet;
       if (p.bets.length) p.prevBets = p.bets.map((b) => ({ ...b }));
+      stats.recordRound(p.id, p.name, bet, win);
     }
   }
 
