@@ -1,7 +1,7 @@
 // Simulación del giro con bates: la bola tiene física real en el servidor
 // y el número ganador es el bolsillo donde termina cayendo.
 import { WHEEL } from '../shared/roulette.js';
-import { CHAOS, ballRadius } from '../shared/chaos.js';
+import { CHAOS, ballRadius, S3D, EYE3D, ballHeight3D, SHOT } from '../shared/chaos.js';
 
 const TAU = Math.PI * 2;
 const SEG = TAU / WHEEL.length;
@@ -114,6 +114,53 @@ export class Spin {
     }
   }
 
+  // Modo 3D: disparo desde la posición del jugador en la dirección (dx, dy, dz).
+  // El servidor decide qué tocó primero: el croupier, la bola u otro jugador.
+  shoot(id, dir, now) {
+    if (this.locked) return;
+    const b = this.getBat(id, now);
+    if (b.stunUntil > now || now - b.lastSwing < SHOT.cooldown) return;
+    let [dx, dy, dz] = (dir || []).map(Number);
+    const len = Math.hypot(dx, dy, dz);
+    if (!len || !Number.isFinite(len)) return;
+    dx /= len; dy /= len; dz /= len;
+    b.lastSwing = now;
+    b.seen = now;
+    const O = [b.x * S3D, EYE3D, b.y * S3D];
+    const D = [dx, dy, dz];
+
+    let best = { t: SHOT.range, kind: null };
+    const test = (C, r, kind, extra) => {
+      const t = raySphere(O, D, C, r);
+      if (t !== null && t < best.t) best = { t, kind, ...extra };
+    };
+    test([this.c.x * S3D, SHOT.croupierHeight, this.c.y * S3D], SHOT.croupierRadius, 'croupier');
+    const [bx, by] = this.ball();
+    test([bx * S3D, ballHeight3D(this.r), by * S3D], SHOT.ballRadius, 'ball');
+    for (const [oid, o] of this.bats) {
+      if (oid === id || o.stunUntil > now || now - o.seen > 1500) continue;
+      test([o.x * S3D, SHOT.playerHeight, o.y * S3D], SHOT.playerRadius, 'player', { oid, o });
+    }
+
+    const hit = [O[0] + D[0] * best.t, O[1] + D[1] * best.t, O[2] + D[2] * best.t].map((v) => +v.toFixed(2));
+    this.events.push({ type: 'shot', by: id, o: O.map((v) => +v.toFixed(2)), p: hit, k: best.kind });
+
+    if (best.kind === 'croupier') {
+      this.events.push({ type: 'block', by: id, x: this.c.x, y: this.c.y });
+    } else if (best.kind === 'ball') {
+      const tx = Math.cos(this.a), ty = Math.sin(this.a);
+      const push = dx * tx + dz * ty;
+      const d = Math.abs(push) < 0.05 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(push);
+      this.w = clamp(this.w + d * (2.6 + Math.random() * 2.4), -14, 14);
+      this.r = 1;
+      this.events.push({ type: 'hit', by: id, x: bx, y: by, dir: d });
+    } else if (best.kind === 'player') {
+      best.o.stunUntil = now + CHAOS.stunHit;
+      this.knock(best.o, b.x, b.y, 0.25);
+      this.events.push({ type: 'bonk', by: id, who: best.oid, x: best.o.x, y: best.o.y });
+    }
+  }
+
   // Manda un bate a volar alejándolo del punto (fx, fy)
   knock(b, fx, fy, amount) {
     let dx = b.x - fx, dy = b.y - fy;
@@ -130,11 +177,11 @@ export class Spin {
       if (b.stunUntil > now || now - b.seen > 1500) continue;
       active++;
       const d = dist(b.x, b.y, bx, by);
-      if (d < 0.7 && d < best) { best = d; target = { id, b }; }
+      if (d < 0.55 && d < best) { best = d; target = { id, b }; }
     }
     const tx = target ? target.b.x : 0;
     const ty = target ? target.b.y : 0;
-    const speed = Math.min(3, 2.2 + 0.15 * active);
+    const speed = Math.min(2.2, 1.4 + 0.1 * active);
     const dx = tx - this.c.x, dy = ty - this.c.y;
     const d = Math.hypot(dx, dy);
     if (d > 0.001) {
@@ -169,4 +216,16 @@ export class Spin {
     };
     return f;
   }
+}
+
+// Distancia a lo largo del rayo hasta la esfera, o null si no la toca
+function raySphere(O, D, C, r) {
+  const L = [C[0] - O[0], C[1] - O[1], C[2] - O[2]];
+  const tca = L[0] * D[0] + L[1] * D[1] + L[2] * D[2];
+  const d2 = L[0] * L[0] + L[1] * L[1] + L[2] * L[2] - tca * tca;
+  if (d2 > r * r) return null;
+  const thc = Math.sqrt(r * r - d2);
+  let t = tca - thc;
+  if (t < 0) t = tca + thc;
+  return t < 0 ? null : t;
 }
