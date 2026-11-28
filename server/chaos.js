@@ -1,7 +1,8 @@
-// Simulación del giro con bates: la bola tiene física real en el servidor
-// y el número ganador es el bolsillo donde termina cayendo.
+// Simulación del giro: la bola tiene física real (pendiente de la pista, pared, deflectores
+// metálicos, divisores de bolsillos, rebotes) y el número ganador es el bolsillo donde se asienta.
+// Los jugadores la golpean con bates (2D) o disparos (3D); el croupier la lanza y la defiende.
 import { WHEEL } from '../shared/roulette.js';
-import { CHAOS, ballRadius, S3D, EYE3D, ballHeight3D, SHOT } from '../shared/chaos.js';
+import { CHAOS, GEO, BALL_R, BAT, stepBat, diamondPsi, S3D, EYE3D, ballHeight3D, SHOT } from '../shared/chaos.js';
 
 const TAU = Math.PI * 2;
 const SEG = TAU / WHEEL.length;
@@ -9,50 +10,246 @@ const mod = (a, m) => ((a % m) + m) % m;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
+const G_SLOPE = 5.5;      // aceleración hacia adentro en la pista inclinada
+const TRACK_DRAG = 0.23;  // roce de la bola rodando sobre la pista
+const WHEEL_DRAG = 2.6;   // roce con la rueda (la arrastra hacia su velocidad)
+const POCKET_K = 9;      // fuerza que mete la bola en los bolsillos
+const RADIAL_K = 45, RADIAL_C = 7;
+const GRAV = 2.0;         // gravedad vertical (unidades normalizadas)
+const MAX_SPEED = 12;
+const WALL_R = GEO.wall - BALL_R;
+const CONE_R = GEO.cone + BALL_R;
+const HOLD_RHO = 0.7;     // el croupier espera el lanzamiento aquí
+const HOLD_Z = 0.2;       // altura de la bola en su trompa
+
 export class Spin {
   constructor(now, wheelRot) {
     this.t0 = now;
     this.rot = wheelRot;          // rotación de la rueda (rad)
-    this.rw = -1.1;               // velocidad de la rueda (gira al revés que la bola)
-    this.a = Math.random() * TAU; // ángulo de la bola en pantalla
-    this.w = 8.5 + Math.random() * 1.5;
-    this.r = 1;
+    this.rw = 0;                  // la rueda parte quieta: la pone en marcha el croupier
+    this.rwTarget = -1.1;         // velocidad final (gira al revés que la bola)
+    const a0 = Math.random() * TAU;
+    this.a0 = a0;
+    this.hold = true;             // el croupier sostiene la bola
+    this.releaseAt = now + CHAOS.hold;
+    this.releasedAt = 0;
+    this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0 };
+    this.ball = { x: Math.sin(a0) * 0.88, y: -Math.cos(a0) * 0.88, vx: 0, vy: 0, z: HOLD_Z, vz: 0 };
     this.locked = false;
     this.pocket = null;           // índice en WHEEL
     this.lockedAt = 0;
-    this.bats = new Map();        // id -> { x, y, stunUntil, lastSwing, seen }
-    this.c = { x: 0, y: 0, cool: 0 };
+    this.still = 0;
+    this.lastFret = null;
+    this.bats = new Map();        // id -> jugador (bate 'b' o pistola 'g')
     this.events = [];
+    this.evCool = {};
+    this.now = now;
   }
 
   get result() {
     return this.locked ? WHEEL[this.pocket] : null;
   }
 
-  ball() {
-    const R = ballRadius(this.r);
-    return [Math.sin(this.a) * R, -Math.cos(this.a) * R];
+  // Cantidad limitada de eventos por tipo para no inundar los frames
+  emit(ev, key, gap, now) {
+    if (key) {
+      if (now - (this.evCool[key] || 0) < gap) return;
+      this.evCool[key] = now;
+    }
+    this.events.push(ev);
   }
 
   step(dt, now) {
-    this.rw *= Math.exp(-0.08 * dt);
-    this.rot += this.rw * dt;
+    this.now = now;
+    const n = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) this.sub(h, now);
+    if (!this.hold) this.moveCroupier(dt, now);
+  }
+
+  sub(h, now) {
+    if (this.hold) {
+      // el croupier empuja la rueda: acelera suavemente tras llegar
+      const k = Math.max(0, Math.min(1, (now - this.t0 - CHAOS.walkMs) / CHAOS.pushMs));
+      this.rw = this.rwTarget * k * k * (3 - 2 * k);
+    } else this.rw *= Math.exp(-0.08 * h);
+    this.rot += this.rw * h;
+    for (const b of this.bats.values()) this.stepPlayer(b, h, now);
+    const B = this.ball;
     if (this.locked) {
-      this.a = this.rot + this.pocket * SEG;
-    } else {
-      const elapsed = now - this.t0;
-      const k = elapsed > 12000 ? 1.4 : 0.22; // si se alarga mucho, frena fuerte
-      this.w *= Math.exp(-k * dt);
-      this.a += this.w * dt;
-      if (Math.abs(this.w) < 2.4 || elapsed > 14000) this.r = Math.max(0, this.r - 1.3 * dt);
-      if (this.r === 0 || elapsed > CHAOS.maxSpin) this.lock(now);
+      const a = this.rot + this.pocket * SEG;
+      B.x = Math.sin(a) * GEO.rest; B.y = -Math.cos(a) * GEO.rest;
+      B.vx = -this.rw * B.y; B.vy = this.rw * B.x; B.z = 0; B.vz = 0;
+      return;
     }
-    this.moveCroupier(dt, now);
+    if (this.hold) {
+      if (now >= this.releaseAt) this.release(now);
+      return;
+    }
+    this.batHits(now);
+    this.stepBall(h, now);
+    this.batBat(now);
+  }
+
+  // El croupier lanza la bola a lo largo de la pista
+  release(now) {
+    const B = this.ball;
+    const w = 8.5 + Math.random() * 1.5;
+    const a = this.a0;
+    const rho = 0.9;
+    B.x = Math.sin(a) * rho; B.y = -Math.cos(a) * rho;
+    B.vx = Math.cos(a) * w * rho; B.vy = Math.sin(a) * w * rho;
+    B.z = HOLD_Z; B.vz = 0.5;
+    this.hold = false;
+    this.releasedAt = now;
+    this.events.push({ type: 'throw', x: +B.x.toFixed(3), y: +B.y.toFixed(3) });
+  }
+
+  stepBall(h, now) {
+    const B = this.ball;
+    const elapsed = now - this.t0;
+    const air = B.z > 0.002 || B.vz > 0;
+    let rho = Math.hypot(B.x, B.y) || 1e-6;
+    let nx = B.x / rho, ny = B.y / rho;
+    const wvx = -this.rw * B.y, wvy = this.rw * B.x;       // velocidad de la rueda bajo la bola
+
+    if (!air) {
+      // s = 1 en la pista inclinada, 0 sobre los bolsillos
+      const s = clamp((rho - 0.8) / 0.04, 0, 1);
+      let ax = 0, ay = 0;
+      // pista: pendiente hacia adentro y roce con el suelo fijo
+      const drag = elapsed > 12000 ? 1.4 : TRACK_DRAG;
+      ax += s * (-G_SLOPE * nx - drag * B.vx);
+      ay += s * (-G_SLOPE * ny - drag * B.vy);
+      // rueda: roce hacia su velocidad, pozos de los bolsillos y resorte radial
+      const w = 1 - s;
+      if (w > 0) {
+        ax += w * -WHEEL_DRAG * (B.vx - wvx);
+        ay += w * -WHEEL_DRAG * (B.vy - wvy);
+        const a = Math.atan2(B.x, -B.y);
+        const fr = (a - this.rot) / SEG;
+        const off = fr - Math.round(fr);
+        const ft = -POCKET_K * Math.sin(TAU * off);
+        ax += w * ft * Math.cos(a); ay += w * ft * Math.sin(a);
+        const vr = B.vx * nx + B.vy * ny;
+        const fr2 = -RADIAL_K * (rho - GEO.rest) - RADIAL_C * vr;
+        ax += w * fr2 * nx; ay += w * fr2 * ny;
+      }
+      B.vx += ax * h; B.vy += ay * h;
+    }
+
+    const prevA = Math.atan2(B.x, -B.y);
+    B.x += B.vx * h; B.y += B.vy * h;
+
+    // vertical: hops sobre divisores y deflectores
+    if (air) {
+      B.vz -= GRAV * h;
+      B.z += B.vz * h;
+      if (B.z <= 0) {
+        B.z = 0;
+        if (B.vz < -0.12) {
+          this.emit({ type: 'bounce', s: +Math.min(1, -B.vz / 0.6).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'bounce', 120, now);
+          B.vz = -B.vz * 0.42;
+        } else B.vz = 0;
+      }
+    }
+
+    rho = Math.hypot(B.x, B.y) || 1e-6;
+    nx = B.x / rho; ny = B.y / rho;
+
+
+    // deflectores metálicos (fijos a la rueda)
+    if (B.z < 0.045) {
+      for (let k = 0; k < GEO.diamonds; k++) {
+        const ang = this.rot + diamondPsi(k);
+        const dx = Math.sin(ang) * GEO.diamondRho, dy = -Math.cos(ang) * GEO.diamondRho;
+        const ddx = B.x - dx, ddy = B.y - dy;
+        const d = Math.hypot(ddx, ddy);
+        if (d >= BALL_R + GEO.diamondR || d < 1e-6) continue;
+        const cx = ddx / d, cy = ddy / d;
+        const dvx = -this.rw * dy, dvy = this.rw * dx;
+        const un = (B.vx - dvx) * cx + (B.vy - dvy) * cy;
+        B.x = dx + cx * (BALL_R + GEO.diamondR); B.y = dy + cy * (BALL_R + GEO.diamondR);
+        if (un < 0) {
+          const j = -(1 + 0.85) * un;
+          // pequeña irregularidad para que no sea idéntico cada vez
+          B.vx += j * cx; B.vy += j * cy;
+          // los deflectores desvían la bola al azar (ángulo ±0.7 rad)
+          const rvx = B.vx - dvx, rvy = B.vy - dvy;
+          const t = (Math.random() - 0.5) * 1.4, ct = Math.cos(t), st = Math.sin(t);
+          B.vx = dvx + rvx * ct - rvy * st; B.vy = dvy + rvx * st + rvy * ct;
+          B.vz = Math.max(B.vz, Math.min(0.5, 0.1 * -un + 0.05));
+          this.emit({ type: 'diamond', s: +Math.min(1, -un / 6).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'diamond', 80, now);
+        }
+      }
+    }
+
+    // divisores entre bolsillos
+    if (!air || B.z < 0.03) {
+      if (rho < 0.82 && rho > GEO.cone) {
+        const a = Math.atan2(B.x, -B.y);
+        const f0 = (prevA - this.rot) / SEG, f1 = (a - this.rot) / SEG;
+        const c0 = Math.floor(f0 + 0.5), c1 = Math.floor(f1 + 0.5);
+        if (c0 !== c1 && Math.abs(f1 - f0) < 0.9) {
+          const tx = Math.cos(a), ty = Math.sin(a);
+          const vrt = (B.vx - -this.rw * B.y) * tx + (B.vy - this.rw * B.x) * ty;
+          const av = Math.abs(vrt);
+          if (av > 0.6) {
+            this.emit({ type: 'fret', s: +Math.min(1, av / 6).toFixed(2) }, 'fret', 60, now);
+            if (av > 1.7 && B.z < 0.02) {
+              // rebota contra el divisor
+              B.vx -= 1.4 * vrt * tx; B.vy -= 1.4 * vrt * ty;
+              B.vz = Math.max(B.vz, 0.22);
+              const ex = (f1 > f0 ? -1 : 1) * 0.004;
+              B.x += tx * ex; B.y += ty * ex;
+            } else {
+              B.vx -= 0.18 * vrt * tx; B.vy -= 0.18 * vrt * ty;
+              B.vz = Math.max(B.vz, Math.min(0.2, 0.05 * av));
+            }
+          }
+        }
+      }
+    }
+
+    // pared exterior y cono central (después de los obstáculos)
+    rho = Math.hypot(B.x, B.y) || 1e-6;
+    nx = B.x / rho; ny = B.y / rho;
+    // pared exterior
+    if (rho > WALL_R) {
+      B.x = nx * WALL_R; B.y = ny * WALL_R;
+      const vr = B.vx * nx + B.vy * ny;
+      if (vr > 0) {
+        const speed = Math.hypot(B.vx, B.vy);
+        if (vr < 0.25 * speed) {
+          // roce con la pared: se queda en la pista y conserva su rapidez
+          const tx = B.vx - vr * nx, ty = B.vy - vr * ny;
+          const tl = Math.hypot(tx, ty) || 1;
+          B.vx = (tx / tl) * speed; B.vy = (ty / tl) * speed;
+        } else { B.vx -= 1.3 * vr * nx; B.vy -= 1.3 * vr * ny; }
+      }
+    }
+    // cono central
+    if (rho < CONE_R) {
+      B.x = nx * CONE_R; B.y = ny * CONE_R;
+      const vr = B.vx * nx + B.vy * ny;
+      if (vr < 0) { B.vx -= 1.4 * vr * nx; B.vy -= 1.4 * vr * ny; }
+    }
+
+    const sp = Math.hypot(B.vx, B.vy);
+    if (sp > MAX_SPEED) { B.vx *= MAX_SPEED / sp; B.vy *= MAX_SPEED / sp; }
+
+    // ¿se asentó en un bolsillo?
+    rho = Math.hypot(B.x, B.y);
+    const rvx = B.vx - -this.rw * B.y, rvy = B.vy - this.rw * B.x;
+    if (rho < 0.78 && rho > GEO.cone && B.z < 0.004 && Math.hypot(rvx, rvy) < 0.28) this.still += h;
+    else this.still = 0;
+    if (this.still > 0.45 || elapsed > CHAOS.maxSpin) this.lock(now);
   }
 
   lock(now) {
-    this.pocket = Math.round(mod(this.a - this.rot, TAU) / SEG) % WHEEL.length;
-    this.r = 0;
+    const B = this.ball;
+    const a = Math.atan2(B.x, -B.y);
+    this.pocket = Math.round(mod(a - this.rot, TAU) / SEG) % WHEEL.length;
     this.locked = true;
     this.lockedAt = now;
     this.events.push({ type: 'lock', n: WHEEL[this.pocket] });
@@ -62,72 +259,140 @@ export class Spin {
     return this.locked && now - this.lockedAt > 1500;
   }
 
-  getBat(id, now) {
+  // ---------- Jugadores ----------
+
+  getBat(id, now, mode = 'b') {
     let b = this.bats.get(id);
-    if (!b) this.bats.set(id, (b = { x: 0, y: 1.2, stunUntil: 0, lastSwing: 0, seen: now }));
+    if (!b) {
+      // aparece en el borde, mirando hacia adentro
+      const a = Math.random() * TAU;
+      const x = Math.sin(a) * 1.0, y = -Math.cos(a) * 1.0;
+      b = { id, m: mode, tx: x, ty: y, x, y, vx: 0, vy: 0, ang: a + Math.PI * 0.5, om: 0, stunUntil: 0, lastShot: 0, lastHit: 0, bonkAt: 0, seen: now };
+      this.bats.set(id, b);
+    }
     return b;
   }
 
+  // Bate (2D): el cursor es el objetivo del mango
   moveBat(id, x, y, now) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const b = this.getBat(id, now);
+    const b = this.getBat(id, now, 'b');
+    b.m = 'b';
     b.seen = now;
-    if (b.stunUntil > now) return; // aturdido: el bate sigue donde salió volando
-    b.x = clamp(x, -1.15, 1.15);
-    b.y = clamp(y, -1.15, 1.15);
+    const r = Math.hypot(x, y);
+    const k = r > BAT.reach ? BAT.reach / r : 1;
+    b.tx = x * k; b.ty = y * k;
   }
 
-  swing(id, x, y, now) {
-    if (this.locked) return;
-    this.moveBat(id, x, y, now);
-    const b = this.getBat(id, now);
-    if (b.stunUntil > now || now - b.lastSwing < CHAOS.swingCooldown) return;
-    b.lastSwing = now;
-    this.events.push({ type: 'swing', by: id });
+  // Jugador 3D: posición en el mundo (el cliente ya la convierte desde la rueda)
+  setPos(id, x, y, now) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const b = this.getBat(id, now, 'g');
+    b.m = 'g';
+    b.seen = now;
+    if (b.stunUntil > now) return;
+    const r = Math.hypot(x, y);
+    const k = r > BAT.reach ? BAT.reach / r : 1;
+    b.x = b.tx = x * k; b.y = b.ty = y * k;
+  }
 
-    // El croupier bloquea golpes cerca de él
-    if (dist(b.x, b.y, this.c.x, this.c.y) < CHAOS.croupierBlock) {
-      this.events.push({ type: 'block', by: id, x: this.c.x, y: this.c.y });
-      return;
-    }
+  stepPlayer(b, h, now) {
+    if (b.m === 'g') return;
+    stepBat(b, h, b.stunUntil > now);
+  }
 
-    // Golpear el bate de otro jugador
-    for (const [oid, o] of this.bats) {
-      if (oid === id || o.stunUntil > now || now - o.seen > 1500) continue;
-      if (dist(b.x, b.y, o.x, o.y) < CHAOS.bonkRadius) {
-        o.stunUntil = now + CHAOS.stunHit;
-        this.knock(o, b.x, b.y, 0.35);
-        this.events.push({ type: 'bonk', by: id, who: oid, x: o.x, y: o.y });
+  active(b, now) {
+    return b.stunUntil <= now && now - b.seen < 2500;
+  }
+
+  // Colisiones bate-bola
+  batHits(now) {
+    const B = this.ball;
+    for (const b of this.bats.values()) {
+      if (b.m !== 'b' || !this.active(b, now)) continue;
+      const dx = Math.cos(b.ang), dy = Math.sin(b.ang);
+      const rx = B.x - b.x, ry = B.y - b.y;
+      const s = clamp((rx * dx + ry * dy) / BAT.L, 0, 1);
+      const px = b.x + dx * s * BAT.L, py = b.y + dy * s * BAT.L;
+      const d = dist(B.x, B.y, px, py);
+      const R = BALL_R + BAT.r;
+      if (d >= R) continue;
+      let nx, ny;
+      if (d > 1e-6) { nx = (B.x - px) / d; ny = (B.y - py) / d; } else { nx = -dy; ny = dx; }
+      const vpx = b.vx - b.om * dy * s * BAT.L, vpy = b.vy + b.om * dx * s * BAT.L;
+      const un = (B.vx - vpx) * nx + (B.vy - vpy) * ny;
+      B.x = px + nx * R; B.y = py + ny * R;
+      if (un < 0) {
+        const j = -(1 + 0.9) * un * 1.08;
+        B.vx += j * nx; B.vy += j * ny;
+        B.vz = Math.max(B.vz, Math.min(0.45, 0.05 * j));
+        if (j > 0.7 && now - b.lastHit > 150) {
+          b.lastHit = now;
+          this.events.push({ type: 'hit', by: b.id, x: +B.x.toFixed(3), y: +B.y.toFixed(3), f: +Math.min(1, j / 8).toFixed(2) });
+        }
       }
     }
+  }
 
-    // Golpear la bola
-    const [bx, by] = this.ball();
-    if (dist(b.x, b.y, bx, by) < CHAOS.hitRadius) {
-      const tx = Math.cos(this.a), ty = Math.sin(this.a); // tangente en el sentido de giro
-      const push = (bx - b.x) * tx + (by - b.y) * ty;
-      const dir = Math.abs(push) < 0.02 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(push);
-      const mag = 2.6 + Math.random() * 2.4;
-      this.w = clamp(this.w + dir * mag, -14, 14);
-      this.r = 1; // vuelve a la pista
-      this.events.push({ type: 'hit', by: id, x: bx, y: by, dir });
+  // Colisiones bate-bate
+  batBat(now) {
+    const list = [...this.bats.values()].filter((b) => b.m === 'b' && this.active(b, now));
+    for (let i = 0; i < list.length; i++) {
+      for (let k = i + 1; k < list.length; k++) {
+        const A = list[i], C = list[k];
+        if (dist(A.x, A.y, C.x, C.y) > BAT.L * 2 + 0.1) continue;
+        let best = null;
+        for (let p = 0; p <= 4; p++) {
+          for (let q = 0; q <= 4; q++) {
+            const sa = p / 4, sc = q / 4;
+            const ax = A.x + Math.cos(A.ang) * sa * BAT.L, ay = A.y + Math.sin(A.ang) * sa * BAT.L;
+            const cx = C.x + Math.cos(C.ang) * sc * BAT.L, cy = C.y + Math.sin(C.ang) * sc * BAT.L;
+            const d = dist(ax, ay, cx, cy);
+            if (!best || d < best.d) best = { d, sa, sc, ax, ay, cx, cy };
+          }
+        }
+        if (!best || best.d >= BAT.r * 2 || best.d < 1e-6) continue;
+        const nx = (best.cx - best.ax) / best.d, ny = (best.cy - best.ay) / best.d;
+        const vA = [A.vx - A.om * Math.sin(A.ang) * best.sa * BAT.L, A.vy + A.om * Math.cos(A.ang) * best.sa * BAT.L];
+        const vC = [C.vx - C.om * Math.sin(C.ang) * best.sc * BAT.L, C.vy + C.om * Math.cos(C.ang) * best.sc * BAT.L];
+        const un = (vC[0] - vA[0]) * nx + (vC[1] - vA[1]) * ny;
+        if (un >= 0) continue;
+        const j = (-(1 + 0.7) * un) / 2;
+        A.vx -= 0.5 * j * nx; A.vy -= 0.5 * j * ny;
+        C.vx += 0.5 * j * nx; C.vy += 0.5 * j * ny;
+        const nA = -Math.sin(A.ang) * nx + Math.cos(A.ang) * ny;
+        const nC = -Math.sin(C.ang) * nx + Math.cos(C.ang) * ny;
+        A.om = clamp(A.om - (3 * best.sa * j * nA) / BAT.L, -BAT.maxOm, BAT.maxOm);
+        C.om = clamp(C.om + (3 * best.sc * j * nC) / BAT.L, -BAT.maxOm, BAT.maxOm);
+        if (-un > 3.2 && now - Math.max(A.bonkAt, C.bonkAt) > 500) {
+          // el golpe fuerte noquea al más lento
+          const sA = Math.hypot(...vA), sC = Math.hypot(...vC);
+          const [by, who, victim] = sA >= sC ? [A, C, C] : [C, A, A];
+          victim.stunUntil = now + CHAOS.stunHit;
+          victim.vx += (victim === C ? nx : -nx) * 3; victim.vy += (victim === C ? ny : -ny) * 3;
+          victim.om += (Math.random() < 0.5 ? -1 : 1) * 10;
+          A.bonkAt = C.bonkAt = now;
+          this.events.push({ type: 'bonk', by: by.id, who: victim.id, x: +best.ax.toFixed(3), y: +best.ay.toFixed(3) });
+        }
+      }
     }
   }
 
-  // Modo 3D: disparo desde la posición del jugador en la dirección (dx, dy, dz).
+  // Modo 3D: disparo desde la posición del jugador en la dirección (dx, dy, dz) del mundo.
   // El servidor decide qué tocó primero: el croupier, la bola u otro jugador.
   shoot(id, dir, now) {
     if (this.locked) return;
-    const b = this.getBat(id, now);
-    if (b.stunUntil > now || now - b.lastSwing < SHOT.cooldown) return;
+    const b = this.getBat(id, now, 'g');
+    if (b.stunUntil > now || now - b.lastShot < SHOT.cooldown) return;
     let [dx, dy, dz] = (dir || []).map(Number);
     const len = Math.hypot(dx, dy, dz);
     if (!len || !Number.isFinite(len)) return;
     dx /= len; dy /= len; dz /= len;
-    b.lastSwing = now;
+    b.lastShot = now;
     b.seen = now;
     const O = [b.x * S3D, EYE3D, b.y * S3D];
     const D = [dx, dy, dz];
+    const B = this.ball;
 
     let best = { t: SHOT.range, kind: null };
     const test = (C, r, kind, extra) => {
@@ -135,8 +400,10 @@ export class Spin {
       if (t !== null && t < best.t) best = { t, kind, ...extra };
     };
     test([this.c.x * S3D, SHOT.croupierHeight, this.c.y * S3D], SHOT.croupierRadius, 'croupier');
-    const [bx, by] = this.ball();
-    test([bx * S3D, ballHeight3D(this.r), by * S3D], SHOT.ballRadius, 'ball');
+    if (!this.hold) {
+      const rho = Math.hypot(B.x, B.y);
+      test([B.x * S3D, ballHeight3D(rho) + B.z * S3D, B.y * S3D], SHOT.ballRadius, 'ball');
+    }
     for (const [oid, o] of this.bats) {
       if (oid === id || o.stunUntil > now || now - o.seen > 1500) continue;
       test([o.x * S3D, SHOT.playerHeight, o.y * S3D], SHOT.playerRadius, 'player', { oid, o });
@@ -148,40 +415,46 @@ export class Spin {
     if (best.kind === 'croupier') {
       this.events.push({ type: 'block', by: id, x: this.c.x, y: this.c.y });
     } else if (best.kind === 'ball') {
-      const tx = Math.cos(this.a), ty = Math.sin(this.a);
-      const push = dx * tx + dz * ty;
-      const d = Math.abs(push) < 0.05 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(push);
-      this.w = clamp(this.w + d * (2.6 + Math.random() * 2.4), -14, 14);
-      this.r = 1;
-      this.events.push({ type: 'hit', by: id, x: bx, y: by, dir: d });
+      const hl = Math.hypot(dx, dz) || 1;
+      const j = 3.2 + Math.random() * 2.4;
+      B.vx += (dx / hl) * j; B.vy += (dz / hl) * j;
+      B.vz = Math.max(B.vz, 0.3);
+      const sp = Math.hypot(B.vx, B.vy);
+      if (sp > MAX_SPEED) { B.vx *= MAX_SPEED / sp; B.vy *= MAX_SPEED / sp; }
+      this.events.push({ type: 'hit', by: id, x: +B.x.toFixed(3), y: +B.y.toFixed(3), f: 0.5 });
     } else if (best.kind === 'player') {
-      best.o.stunUntil = now + CHAOS.stunHit;
-      this.knock(best.o, b.x, b.y, 0.25);
+      this.stun(best.o, CHAOS.stunHit, b.x, b.y, 0.25);
       this.events.push({ type: 'bonk', by: id, who: best.oid, x: best.o.x, y: best.o.y });
     }
   }
 
-  // Manda un bate a volar alejándolo del punto (fx, fy)
-  knock(b, fx, fy, amount) {
-    let dx = b.x - fx, dy = b.y - fy;
+  // Aturde a un jugador y lo empuja lejos del punto (fx, fy)
+  stun(p, ms, fx, fy, amount) {
+    p.stunUntil = this.now + ms;
+    let dx = p.x - fx, dy = p.y - fy;
     const d = Math.hypot(dx, dy) || 1;
     dx /= d; dy /= d;
-    b.x = clamp(b.x + dx * amount, -1.15, 1.15);
-    b.y = clamp(b.y + dy * amount, -1.15, 1.15);
+    if (p.m === 'g') {
+      p.x = clamp(p.x + dx * amount, -BAT.reach, BAT.reach);
+      p.y = clamp(p.y + dy * amount, -BAT.reach, BAT.reach);
+    } else {
+      p.vx += dx * amount * 14; p.vy += dy * amount * 14;
+      p.om += (Math.random() < 0.5 ? -1 : 1) * 14;
+    }
   }
 
   moveCroupier(dt, now) {
-    const [bx, by] = this.ball();
-    let target = null, best = Infinity, active = 0;
-    for (const [id, b] of this.bats) {
-      if (b.stunUntil > now || now - b.seen > 1500) continue;
-      active++;
-      const d = dist(b.x, b.y, bx, by);
-      if (d < 0.55 && d < best) { best = d; target = { id, b }; }
+    const B = this.ball;
+    let target = null, best = Infinity, activeN = 0;
+    for (const p of this.bats.values()) {
+      if (!this.active(p, now)) continue;
+      activeN++;
+      const d = dist(p.x, p.y, B.x, B.y);
+      if (d < 0.55 && d < best) { best = d; target = p; }
     }
-    const tx = target ? target.b.x : 0;
-    const ty = target ? target.b.y : 0;
-    const speed = Math.min(2.2, 1.4 + 0.1 * active);
+    const tx = target ? target.x : 0;
+    const ty = target ? target.y : 0;
+    const speed = Math.min(2.2, 1.4 + 0.1 * activeN);
     const dx = tx - this.c.x, dy = ty - this.c.y;
     const d = Math.hypot(dx, dy);
     if (d > 0.001) {
@@ -189,32 +462,40 @@ export class Spin {
       this.c.x += (dx / d) * s;
       this.c.y += (dy / d) * s;
     }
-    if (target && d < CHAOS.croupierReach && now > this.c.cool) {
-      target.b.stunUntil = now + CHAOS.stunPush;
-      this.knock(target.b, this.c.x, this.c.y, 0.55);
+    if (!target || now <= this.c.cool) return;
+    // distancia al jugador (al bate completo si es de bate)
+    let dd = dist(this.c.x, this.c.y, target.x, target.y);
+    if (target.m === 'b') {
+      const ex = Math.cos(target.ang), ey = Math.sin(target.ang);
+      const s = clamp(((this.c.x - target.x) * ex + (this.c.y - target.y) * ey) / BAT.L, 0, 1);
+      dd = dist(this.c.x, this.c.y, target.x + ex * s * BAT.L, target.y + ey * s * BAT.L);
+    }
+    if (dd < CHAOS.croupierReach) {
+      this.stun(target, CHAOS.stunPush, this.c.x, this.c.y, target.m === 'g' ? 0.55 : 0.5);
       this.c.cool = now + 700;
-      this.events.push({ type: 'push', who: target.id, x: this.c.x, y: this.c.y });
+      this.events.push({ type: 'push', who: target.id, x: +this.c.x.toFixed(3), y: +this.c.y.toFixed(3) });
     }
   }
 
   frame(now, drain = true) {
-    const f = {
+    const B = this.ball;
+    return {
       t: 'spin',
       ts: now,
-      a: +this.a.toFixed(4),
-      w: +this.w.toFixed(3),
-      r: +this.r.toFixed(3),
+      bx: +B.x.toFixed(4), by: +B.y.toFixed(4),
+      bvx: +B.vx.toFixed(3), bvy: +B.vy.toFixed(3),
+      bz: +B.z.toFixed(4),
       rot: +this.rot.toFixed(4),
       rw: +this.rw.toFixed(3),
       locked: this.locked,
       pocket: this.pocket,
+      hold: this.hold,
       c: [+this.c.x.toFixed(3), +this.c.y.toFixed(3)],
-      bats: [...this.bats].filter(([, b]) => now - b.seen < 3000).map(([id, b]) => ({
-        id, x: +b.x.toFixed(3), y: +b.y.toFixed(3), stun: b.stunUntil > now, sw: now - b.lastSwing < 200,
+      bats: [...this.bats.values()].filter((b) => now - b.seen < 3000).map((b) => ({
+        id: b.id, m: b.m, x: +b.x.toFixed(3), y: +b.y.toFixed(3), a: +b.ang.toFixed(3), stun: b.stunUntil > now,
       })),
       ev: drain ? this.events.splice(0) : [],
     };
-    return f;
   }
 }
 
