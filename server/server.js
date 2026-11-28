@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room } from './game.js';
+import * as wallets from './wallets.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const CLIENT_ID = process.env.VITE_DISCORD_CLIENT_ID;
@@ -89,8 +90,10 @@ wss.on('connection', (ws) => {
       if (ws.room) return;
       try {
         const user = await identify(msg);
+        const wallet = await wallets.getWallet(user.id, user.name);
+        if (ws.readyState !== 1) return;
         const room = getRoom(clean(msg.instanceId, 100) || 'local');
-        room.addPlayer(user);
+        room.addPlayer(user, wallet);
         ws.room = room;
         ws.userId = user.id;
         send({ t: 'welcome', you: user.id });
@@ -130,9 +133,25 @@ setInterval(() => {
       if (now - room.lastActive > 30 * 60 * 1000) rooms.delete(id);
       continue;
     }
-    if (room.tick(now)) broadcast(room);
+    if (room.tick(now)) {
+      broadcast(room);
+      if (room.phase === 'result') wallets.flush();
+    }
   }
 }, 200);
+
+// Guardado periódico y al apagar (Render duerme el servicio gratis tras 15 min)
+setInterval(() => wallets.flush(), 5000);
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    await wallets.close().catch(() => {});
+    process.exit(0);
+  });
+}
+wallets.init().then(
+  () => console.log(wallets.persistent ? 'Fichas guardadas en Postgres' : 'Sin DATABASE_URL: las fichas se pierden al reiniciar'),
+  (e) => console.error('Error conectando a la base de datos:', e.message),
+);
 
 server.listen(PORT, () => {
   console.log(`Servidor de la ruleta en http://localhost:${PORT}`);
