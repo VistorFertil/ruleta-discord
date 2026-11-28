@@ -33,6 +33,7 @@ export class Spin {
     this.hold = true;             // el croupier sostiene la bola
     this.releaseAt = now + CHAOS.hold;
     this.releasedAt = 0;
+    this.respin = null;           // el elefante vuelve a girar la rueda si se frena
     this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0, stunUntil: 0 };
     this.freeUntil = 0;           // tras un golpe la bola rueda libre un rato
     this.ball = { x: Math.sin(a0) * 0.88, y: -Math.cos(a0) * 0.88, vx: 0, vy: 0, z: HOLD_Z, vz: 0 };
@@ -73,7 +74,19 @@ export class Spin {
       // el croupier empuja la rueda: acelera suavemente tras llegar
       const k = Math.max(0, Math.min(1, (now - this.t0 - CHAOS.walkMs) / CHAOS.pushMs));
       this.rw = this.rwTarget * k * k * (3 - 2 * k);
-    } else this.rw *= Math.exp(-0.08 * h);
+    } else if (this.locked) this.rw *= Math.exp(-0.08 * h);
+    else if (this.respin) {
+      // el elefante llega a la rueda (0.5 s) y la empuja de nuevo
+      const k = Math.max(0, Math.min(1, (now - this.respin.t0 - 500) / 900));
+      this.rw = this.respin.from + (this.rwTarget - this.respin.from) * k * k * (3 - 2 * k);
+      if (now - this.respin.t0 > 1500) this.respin = null;
+    } else {
+      this.rw *= Math.exp(-0.05 * h);
+      if (Math.abs(this.rw) < 0.35 && now - this.releasedAt > 3000) {
+        this.respin = { t0: now, from: this.rw };
+        this.events.push({ type: 'respin' });
+      }
+    }
     this.rot += this.rw * h;
     for (const b of this.bats.values()) this.stepPlayer(b, h, now);
     const B = this.ball;
@@ -110,7 +123,8 @@ export class Spin {
   stepBall(h, now) {
     const B = this.ball;
     const elapsed = now - this.t0;
-    const air = B.z > 0.002 || B.vz > 0;
+    const air = B.z > 0.006 || B.vz > 0.06;
+    if (!air) { B.z = 0; B.vz = 0; }
     let rho = Math.hypot(B.x, B.y) || 1e-6;
     let nx = B.x / rho, ny = B.y / rho;
     const wvx = -this.rw * B.y, wvy = this.rw * B.x;       // velocidad de la rueda bajo la bola
@@ -127,8 +141,9 @@ export class Spin {
       const fr0 = clamp((this.freeUntil - now) / 1600, 0, 1);
       const w = (1 - s) * (1 - 0.85 * fr0);
       if (w > 0) {
-        ax += w * -WHEEL_DRAG * (B.vx - wvx);
-        ay += w * -WHEEL_DRAG * (B.vy - wvy);
+        const wd = elapsed > 14000 ? WHEEL_DRAG * 5 : elapsed > 8000 ? WHEEL_DRAG * 3 : WHEEL_DRAG;   // con el tiempo la rueda termina arrastrando a la bola
+        ax += w * -wd * (B.vx - wvx);
+        ay += w * -wd * (B.vy - wvy);
         const a = Math.atan2(B.x, -B.y);
         const fr = (a - this.rot) / SEG;
         const off = fr - Math.round(fr);
@@ -161,27 +176,7 @@ export class Spin {
     nx = B.x / rho; ny = B.y / rho;
 
 
-    // deflectores metálicos (fijos a la rueda)
-    if (B.z < 0.045) {
-      for (let k = 0; k < GEO.diamonds; k++) {
-        const ang = this.rot + diamondPsi(k);
-        const dx = Math.sin(ang) * GEO.diamondRho, dy = -Math.cos(ang) * GEO.diamondRho;
-        const ddx = B.x - dx, ddy = B.y - dy;
-        const d = Math.hypot(ddx, ddy);
-        if (d >= BALL_R + GEO.diamondR * 0.6 || d < 1e-6) continue;
-        // los deflectores solo desvían un poco la bola y la hacen saltar: no la frenan en seco
-        const key = 'dd' + k;
-        if (now - (this.evCool[key] || 0) < 400) continue;
-        this.evCool[key] = now;
-        const dvx = -this.rw * dy, dvy = this.rw * dx;
-        const rvx = B.vx - dvx, rvy = B.vy - dvy;
-        const sp0 = Math.hypot(rvx, rvy);
-        const t = (Math.random() - 0.5) * 0.5, ct = Math.cos(t), st = Math.sin(t);
-        B.vx = dvx + (rvx * ct - rvy * st) * 0.95; B.vy = dvy + (rvx * st + rvy * ct) * 0.95;
-        B.vz = Math.max(B.vz, Math.min(0.4, 0.04 * sp0 + 0.1));
-        this.emit({ type: 'diamond', s: +Math.min(1, sp0 / 9).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'diamond', 80, now);
-      }
-    }
+    // los deflectores metálicos son solo decoración: la bola pasa por encima sin chocar
 
     // divisores entre bolsillos
     if (!air || B.z < 0.03) {
@@ -203,7 +198,7 @@ export class Spin {
               B.x += tx * ex; B.y += ty * ex;
             } else {
               B.vx -= 0.18 * vrt * tx; B.vy -= 0.18 * vrt * ty;
-              B.vz = Math.max(B.vz, Math.min(0.2, 0.05 * av));
+              if (av > 1.2) B.vz = Math.max(B.vz, Math.min(0.2, 0.05 * av));
             }
           }
         }
@@ -240,7 +235,7 @@ export class Spin {
     // ¿se asentó en un bolsillo?
     rho = Math.hypot(B.x, B.y);
     const rvx = B.vx - -this.rw * B.y, rvy = B.vy - this.rw * B.x;
-    if (rho < 0.78 && rho > GEO.cone && B.z < 0.004 && Math.hypot(rvx, rvy) < 0.28) this.still += h;
+    if (rho < 0.78 && rho > GEO.cone && B.z < 0.004 && Math.hypot(rvx, rvy) < 0.4) this.still += h;
     else this.still = 0;
     if (this.still > 0.45 || elapsed > CHAOS.maxSpin) this.lock(now);
   }
@@ -454,12 +449,13 @@ export class Spin {
     const R = 0.1 + BALL_R;
     if (d >= R || d < 1e-6) return;
     const nx = (B.x - C.x) / d, ny = (B.y - C.y) / d;
-    B.x = C.x + nx * R; B.y = C.y + ny * R;
     const vn = B.vx * nx + B.vy * ny;
-    if (vn >= 0) return;
+    // una bola lenta no queda atrapada contra el elefante: solo rebota si llega con fuerza
+    if (vn > -0.5) return;
+    B.x = C.x + nx * R; B.y = C.y + ny * R;
     B.vx -= 1.8 * vn * nx; B.vy -= 1.8 * vn * ny;
     B.vz = Math.max(B.vz, Math.min(0.5, 0.08 * -vn));
-    if (-vn > 0.5 && now >= C.stunUntil) {
+    if (now >= C.stunUntil) {
       C.stunUntil = now + CHAOS.stunCroupier;
       this.events.push({ type: 'ehit', x: +C.x.toFixed(3), y: +C.y.toFixed(3) });
     }
@@ -467,17 +463,28 @@ export class Spin {
 
   moveCroupier(dt, now) {
     if (now < this.c.stunUntil) return;
+    if (this.respin) {
+      // va al borde de la rueda a empujarla
+      const r = Math.hypot(this.c.x, this.c.y) || 1;
+      const tx = (this.c.x / r) * 0.97, ty = (this.c.y / r) * 0.97;
+      const d = Math.hypot(tx - this.c.x, ty - this.c.y);
+      if (d > 0.001) {
+        const s = Math.min(d, 2.6 * dt);
+        this.c.x += ((tx - this.c.x) / d) * s; this.c.y += ((ty - this.c.y) / d) * s;
+      }
+      return;
+    }
     const B = this.ball;
     let target = null, best = Infinity, activeN = 0;
     for (const p of this.bats.values()) {
       if (!this.active(p, now)) continue;
       activeN++;
       const d = dist(p.x, p.y, B.x, B.y);
-      if (d < 0.55 && d < best) { best = d; target = p; }
+      if (d < best) { best = d; target = p; }
     }
-    const tx = target ? target.x : 0;
-    const ty = target ? target.y : 0;
-    const speed = Math.min(2.2, 1.4 + 0.1 * activeN);
+    const tx = target ? target.x : this.c.x;
+    const ty = target ? target.y : this.c.y;
+    const speed = Math.min(3.4, 2.4 + 0.2 * activeN);
     const dx = tx - this.c.x, dy = ty - this.c.y;
     const d = Math.hypot(dx, dy);
     if (d > 0.001) {
@@ -495,7 +502,7 @@ export class Spin {
     }
     if (dd < CHAOS.croupierReach) {
       this.stun(target, CHAOS.stunPush, this.c.x, this.c.y, target.m === 'g' ? 0.55 : 0.5);
-      this.c.cool = now + 700;
+      this.c.cool = now + 500;
       this.events.push({ type: 'push', who: target.id, x: +this.c.x.toFixed(3), y: +this.c.y.toFixed(3) });
     }
   }
