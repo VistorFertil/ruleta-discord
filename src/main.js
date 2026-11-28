@@ -1,6 +1,7 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { colorOf, betWins, START_BALANCE } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
+import * as sound from './audio.js';
 import './style.css';
 
 const CLIENT_ID = import.meta.env.VITE_DISCORD_CLIENT_ID;
@@ -16,6 +17,10 @@ let state = null;
 let clockOffset = 0;
 let chip = 25;
 let lastResultShown = null;
+let prevChip = 25;
+let prevPhaseKey = null;
+let hurrySaid = false;
+let allInSaid = new Set();
 
 // ---------- Conexión ----------
 
@@ -65,7 +70,14 @@ function connect(join) {
     else if (m.t === 'state') {
       clockOffset = m.serverNow - Date.now();
       state = m;
+      const key = `${m.phase}:${m.startedAt}`;
+      if (key !== prevPhaseKey) {
+        const prev = prevPhaseKey ? prevPhaseKey.split(':')[0] : null;
+        prevPhaseKey = key;
+        onPhase(prev);
+      }
       render();
+      croupierTick();
     } else if (m.t === 'error') {
       toast(m.msg);
       if (m.fatal) fatal = true;
@@ -93,7 +105,7 @@ function buildTable() {
     el.style.gridColumn = `${col} / span ${colSpan}`;
     el.style.gridRow = `${row} / span ${rowSpan}`;
     el.innerHTML = `<span class="label">${label}</span><span class="stack"></span><span class="others"></span>`;
-    el.addEventListener('click', () => send({ t: 'bet', kind, value, amount: chip }));
+    el.addEventListener('click', () => placeBet(kind, value));
     t.appendChild(el);
   };
 
@@ -112,11 +124,13 @@ function buildTable() {
   ].forEach(([l, k], i) => cell(l, k, null, 'outside', 2 + i * 2, 5, 2));
 
   const chips = $('chips');
-  for (const v of CHIPS) {
+  for (const v of [...CHIPS, 'all']) {
     const b = document.createElement('button');
-    b.className = `chip chip-${v}`;
-    b.textContent = v;
+    b.className = v === 'all' ? 'chip chip-all' : `chip chip-${v}`;
+    b.dataset.value = v;
+    b.textContent = v === 'all' ? 'ALL IN' : v;
     b.addEventListener('click', () => {
+      if (v !== 'all') prevChip = v;
       chip = v;
       renderChips();
     });
@@ -124,13 +138,102 @@ function buildTable() {
   }
   renderChips();
 
+  $('music').addEventListener('click', () => { sound.unlock(); sound.toggleMusic(); renderAudioButtons(); });
+  $('sfx').addEventListener('click', () => { sound.unlock(); sound.toggleSfx(); renderAudioButtons(); });
+  renderAudioButtons();
+
   $('clear').addEventListener('click', () => send({ t: 'clear' }));
   $('repeat').addEventListener('click', () => send({ t: 'repeat' }));
   $('rebuy').addEventListener('click', () => send({ t: 'rebuy' }));
 }
 
 function renderChips() {
-  for (const b of $('chips').children) b.classList.toggle('active', Number(b.textContent) === chip);
+  for (const b of $('chips').children) b.classList.toggle('active', b.dataset.value === String(chip));
+}
+
+function renderAudioButtons() {
+  $('music').classList.toggle('off', !sound.isMusicOn());
+  $('sfx').classList.toggle('off', !sound.isSfxOn());
+  $('sfx').textContent = sound.isSfxOn() ? '🔊' : '🔇';
+}
+
+function placeBet(kind, value) {
+  if (!state || state.phase !== 'betting') return;
+  const mine = state.players.find((p) => p.id === me);
+  if (!mine) return;
+  let amount = chip;
+  if (chip === 'all') {
+    amount = mine.balance;
+    if (!amount) return toast('No te quedan fichas');
+    chip = prevChip;
+    renderChips();
+  } else if (amount > mine.balance) {
+    return toast('No te alcanzan las fichas');
+  }
+  send({ t: 'bet', kind, value, amount });
+  sound.chip();
+}
+
+// ---------- Croupier ----------
+
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+let speechTimer;
+function say(text) {
+  const el = $('speech');
+  el.textContent = text;
+  const c = $('croupier');
+  c.classList.remove('talk');
+  void c.getBBox();
+  c.classList.add('talk');
+  el.classList.remove('pop');
+  void el.offsetWidth;
+  el.classList.add('pop');
+  clearTimeout(speechTimer);
+  speechTimer = setTimeout(() => c.classList.remove('talk'), 1200);
+}
+
+function onPhase(prev) {
+  const mine = state.players.find((p) => p.id === me);
+  const now = serverNow();
+  if (state.phase === 'betting') {
+    hurrySaid = false;
+    allInSaid = new Set();
+    if (prev) say(pick(['¡Hagan sus apuestas!', 'Fichas al paño, señores.', 'Nueva ronda, ¡a apostar!', '¿Quién se atreve con un pleno?']));
+  } else if (state.phase === 'spinning') {
+    $('croupier').classList.add('spinning');
+    say(pick(['¡No va más!', 'Rien ne va plus…', '¡Gira, gira!']));
+    const dur = (state.endsAt - state.startedAt) / 1000;
+    sound.spin(dur, Math.max(0, (now - state.startedAt) / 1000));
+  } else if (state.phase === 'result') {
+    $('croupier').classList.remove('spinning');
+    const n = state.result;
+    const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
+    const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
+    let line = `¡${n} ${nombre}!`;
+    if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
+    else if (state.players.some((p) => p.lastBet)) line += ' La casa gana esta vez.';
+    say(line);
+    if (prev === 'spinning' && mine?.lastBet) {
+      if (mine.lastWin > 0) sound.win(mine.lastWin >= mine.lastBet * 5);
+      else sound.lose();
+    }
+  }
+}
+
+function croupierTick() {
+  if (!state || state.phase !== 'betting') return;
+  const left = (state.endsAt - serverNow()) / 1000;
+  if (!hurrySaid && left <= 5 && left > 0) {
+    hurrySaid = true;
+    say('Últimas apuestas…');
+  }
+  for (const p of state.players) {
+    const onTable = p.bets.reduce((s, b) => s + b.amount, 0);
+    if (onTable > 0 && p.balance === 0 && !allInSaid.has(p.id)) {
+      allInSaid.add(p.id);
+      say(`¡${p.name} va ALL IN con ${onTable.toLocaleString('es-CL')}!`);
+    }
+  }
 }
 
 const betKey = (kind, value) => `${kind}:${value ?? ''}`;
@@ -233,6 +336,7 @@ function frame() {
       ph.className = 'phase closed';
     }
   }
+  croupierTick();
   requestAnimationFrame(frame);
 }
 
@@ -264,6 +368,7 @@ function toast(msg) {
 }
 
 buildTable();
+window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
 requestAnimationFrame(frame);
 start().catch((e) => {
   console.error(e);
