@@ -36,7 +36,10 @@ async function start() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
     });
-    if (!r.ok) throw new Error('No se pudo autenticar con Discord');
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.error || `Token ${r.status}`);
+    }
     const { access_token } = await r.json();
     await sdk.commands.authenticate({ access_token });
     join = { instanceId: sdk.instanceId, access_token };
@@ -264,6 +267,6 @@ buildTable();
 requestAnimationFrame(frame);
 start().catch((e) => {
   console.error(e);
-  $('phase').textContent = 'Error al conectar';
-  toast(e.message || 'Error al conectar');
+  const msg = e?.message || (typeof e === 'object' ? JSON.stringify(e) : String(e));
+  $('phase').textContent = `Error: ${msg}`.slice(0, 120);
 });
