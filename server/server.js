@@ -31,9 +31,13 @@ app.post('/api/token', async (req, res) => {
       }),
     });
     const data = await r.json();
-    if (!r.ok) return res.status(400).json({ error: 'OAuth falló', detail: data });
+    if (!r.ok) {
+      console.error('OAuth falló:', r.status, data.error, data.error_description || '');
+      return res.status(400).json({ error: `OAuth falló: ${data.error || r.status}` });
+    }
     res.json({ access_token: data.access_token });
   } catch (e) {
+    console.error('Error contactando a Discord:', e.message);
     res.status(500).json({ error: 'Error contactando a Discord' });
   }
 });
