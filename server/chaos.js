@@ -27,7 +27,7 @@ export class Spin {
     this.t0 = now;
     this.rot = wheelRot;          // rotación de la rueda (rad)
     this.rw = 0;                  // la rueda parte quieta: la pone en marcha el croupier
-    this.rwTarget = -1.1;         // velocidad final (gira al revés que la bola)
+    this.rwTarget = -1.7;         // velocidad final (gira al revés que la bola)
     const a0 = Math.random() * TAU;
     this.a0 = a0;
     this.hold = true;             // el croupier sostiene la bola
@@ -168,22 +168,18 @@ export class Spin {
         const dx = Math.sin(ang) * GEO.diamondRho, dy = -Math.cos(ang) * GEO.diamondRho;
         const ddx = B.x - dx, ddy = B.y - dy;
         const d = Math.hypot(ddx, ddy);
-        if (d >= BALL_R + GEO.diamondR || d < 1e-6) continue;
-        const cx = ddx / d, cy = ddy / d;
+        if (d >= BALL_R + GEO.diamondR * 0.6 || d < 1e-6) continue;
+        // los deflectores solo desvían un poco la bola y la hacen saltar: no la frenan en seco
+        const key = 'dd' + k;
+        if (now - (this.evCool[key] || 0) < 400) continue;
+        this.evCool[key] = now;
         const dvx = -this.rw * dy, dvy = this.rw * dx;
-        const un = (B.vx - dvx) * cx + (B.vy - dvy) * cy;
-        B.x = dx + cx * (BALL_R + GEO.diamondR); B.y = dy + cy * (BALL_R + GEO.diamondR);
-        if (un < 0) {
-          const j = -(1 + 0.85) * un;
-          // pequeña irregularidad para que no sea idéntico cada vez
-          B.vx += j * cx; B.vy += j * cy;
-          // los deflectores desvían la bola al azar (ángulo ±0.7 rad)
-          const rvx = B.vx - dvx, rvy = B.vy - dvy;
-          const t = (Math.random() - 0.5) * 1.4, ct = Math.cos(t), st = Math.sin(t);
-          B.vx = dvx + rvx * ct - rvy * st; B.vy = dvy + rvx * st + rvy * ct;
-          B.vz = Math.max(B.vz, Math.min(0.5, 0.1 * -un + 0.05));
-          this.emit({ type: 'diamond', s: +Math.min(1, -un / 6).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'diamond', 80, now);
-        }
+        const rvx = B.vx - dvx, rvy = B.vy - dvy;
+        const sp0 = Math.hypot(rvx, rvy);
+        const t = (Math.random() - 0.5) * 0.5, ct = Math.cos(t), st = Math.sin(t);
+        B.vx = dvx + (rvx * ct - rvy * st) * 0.95; B.vy = dvy + (rvx * st + rvy * ct) * 0.95;
+        B.vz = Math.max(B.vz, Math.min(0.4, 0.04 * sp0 + 0.1));
+        this.emit({ type: 'diamond', s: +Math.min(1, sp0 / 9).toFixed(2), x: +B.x.toFixed(3), y: +B.y.toFixed(3) }, 'diamond', 80, now);
       }
     }
 
