@@ -107,6 +107,18 @@ wss.on('connection', (ws) => {
 
     const room = ws.room;
     if (!room) return;
+
+    // Modo caos: bates durante el giro (sin respuesta, se ven en los frames)
+    if (msg.t === 'bat' || msg.t === 'swing') {
+      const now = Date.now();
+      if (msg.t === 'bat' && now - (ws.lastBat || 0) < 25) return;
+      ws.lastBat = now;
+      const x = Number(msg.x), y = Number(msg.y);
+      if (msg.t === 'bat') room.moveBat(ws.userId, x, y);
+      else room.swing(ws.userId, x, y);
+      return;
+    }
+
     let err = null;
     if (msg.t === 'bet') err = room.placeBet(ws.userId, { kind: msg.kind, value: msg.value, amount: msg.amount });
     else if (msg.t === 'clear') err = room.clearBets(ws.userId);
@@ -125,20 +137,30 @@ wss.on('connection', (ws) => {
   });
 });
 
-// Reloj de rondas
+// Reloj de rondas y física (20 veces por segundo; frames del giro a ~15 fps)
+let lastLoop = Date.now();
+let loopCount = 0;
 setInterval(() => {
   const now = Date.now();
+  const dt = Math.min(0.1, (now - lastLoop) / 1000);
+  lastLoop = now;
+  loopCount++;
   for (const [id, room] of rooms) {
     if (room.onlineCount === 0) {
       if (now - room.lastActive > 30 * 60 * 1000) rooms.delete(id);
       continue;
+    }
+    room.step(dt, now);
+    if (room.spin && loopCount % 3 !== 0) {
+      const data = JSON.stringify(room.spin.frame(now));
+      for (const c of wss.clients) if (c.room === room && c.readyState === 1) c.send(data);
     }
     if (room.tick(now)) {
       broadcast(room);
       if (room.phase === 'result') wallets.flush();
     }
   }
-}, 200);
+}, 50);
 
 // Guardado periódico y al apagar (Render duerme el servicio gratis tras 15 min)
 setInterval(() => wallets.flush(), 5000);
