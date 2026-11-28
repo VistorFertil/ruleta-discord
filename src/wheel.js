@@ -23,7 +23,7 @@ export function wheelPose(state, now, live) {
   return { rot, ball: { angle: rot + WHEEL.indexOf(n) * SEG, radius: 0 } };
 }
 
-export function drawWheel(ctx, rot, ball) {
+export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
   const S = ctx.canvas.width;
   const c = S / 2;
   const R = c - 6;
@@ -118,6 +118,7 @@ export function drawWheel(ctx, rot, ball) {
   }
 
   // Puntero
+  if (pointer) {
   ctx.beginPath();
   ctx.moveTo(0, -rTrack + R * 0.07);
   ctx.lineTo(-R * 0.035, -R - 2);
@@ -125,6 +126,7 @@ export function drawWheel(ctx, rot, ball) {
   ctx.closePath();
   ctx.fillStyle = '#e8c766';
   ctx.fill();
+  }
 
   ctx.restore();
 }
