@@ -33,7 +33,8 @@ export class Spin {
     this.hold = true;             // el croupier sostiene la bola
     this.releaseAt = now + CHAOS.hold;
     this.releasedAt = 0;
-    this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0 };
+    this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0, stunUntil: 0 };
+    this.freeUntil = 0;           // tras un golpe la bola rueda libre un rato
     this.ball = { x: Math.sin(a0) * 0.88, y: -Math.cos(a0) * 0.88, vx: 0, vy: 0, z: HOLD_Z, vz: 0 };
     this.locked = false;
     this.pocket = null;           // índice en WHEEL
@@ -88,6 +89,7 @@ export class Spin {
     }
     this.batHits(now);
     this.stepBall(h, now);
+    this.ballElephant(now);
     this.batBat(now);
   }
 
@@ -122,7 +124,8 @@ export class Spin {
       ax += s * (-G_SLOPE * nx - drag * B.vx);
       ay += s * (-G_SLOPE * ny - drag * B.vy);
       // rueda: roce hacia su velocidad, pozos de los bolsillos y resorte radial
-      const w = 1 - s;
+      const fr0 = clamp((this.freeUntil - now) / 1600, 0, 1);
+      const w = (1 - s) * (1 - 0.85 * fr0);
       if (w > 0) {
         ax += w * -WHEEL_DRAG * (B.vx - wvx);
         ay += w * -WHEEL_DRAG * (B.vy - wvy);
@@ -229,7 +232,7 @@ export class Spin {
       }
     }
     // cono central
-    if (rho < CONE_R) {
+    if (rho < CONE_R && B.z < 0.06) {
       B.x = nx * CONE_R; B.y = ny * CONE_R;
       const vr = B.vx * nx + B.vy * ny;
       if (vr < 0) { B.vx -= 1.4 * vr * nx; B.vy -= 1.4 * vr * ny; }
@@ -325,7 +328,10 @@ export class Spin {
       if (un < 0) {
         const j = -(1 + 0.9) * un * 1.08;
         B.vx += j * nx; B.vy += j * ny;
-        B.vz = Math.max(B.vz, Math.min(0.45, 0.05 * j));
+        // sigue el barrido del bate: la bola sale hacia donde lo llevaba
+        B.vx += 0.5 * vpx; B.vy += 0.5 * vpy;
+        B.vz = Math.max(B.vz, Math.min(0.85, 0.09 * j));
+        this.freeUntil = now + 1600;
         if (j > 0.7 && now - b.lastHit > 150) {
           b.lastHit = now;
           this.events.push({ type: 'hit', by: b.id, x: +B.x.toFixed(3), y: +B.y.toFixed(3), f: +Math.min(1, j / 8).toFixed(2) });
@@ -443,7 +449,28 @@ export class Spin {
     }
   }
 
+  // La bola es lo único que aturde al elefante
+  ballElephant(now) {
+    if (this.hold || this.locked) return;
+    const B = this.ball, C = this.c;
+    if (B.z > 0.25) return;
+    const d = dist(B.x, B.y, C.x, C.y);
+    const R = 0.1 + BALL_R;
+    if (d >= R || d < 1e-6) return;
+    const nx = (B.x - C.x) / d, ny = (B.y - C.y) / d;
+    B.x = C.x + nx * R; B.y = C.y + ny * R;
+    const vn = B.vx * nx + B.vy * ny;
+    if (vn >= 0) return;
+    B.vx -= 1.8 * vn * nx; B.vy -= 1.8 * vn * ny;
+    B.vz = Math.max(B.vz, Math.min(0.5, 0.08 * -vn));
+    if (-vn > 0.5 && now >= C.stunUntil) {
+      C.stunUntil = now + CHAOS.stunCroupier;
+      this.events.push({ type: 'ehit', x: +C.x.toFixed(3), y: +C.y.toFixed(3) });
+    }
+  }
+
   moveCroupier(dt, now) {
+    if (now < this.c.stunUntil) return;
     const B = this.ball;
     let target = null, best = Infinity, activeN = 0;
     for (const p of this.bats.values()) {
@@ -490,6 +517,7 @@ export class Spin {
       locked: this.locked,
       pocket: this.pocket,
       hold: this.hold,
+      cs: this.c.stunUntil > now,
       c: [+this.c.x.toFixed(3), +this.c.y.toFixed(3)],
       bats: [...this.bats.values()].filter((b) => now - b.seen < 3000).map((b) => ({
         id: b.id, m: b.m, x: +b.x.toFixed(3), y: +b.y.toFixed(3), a: +b.ang.toFixed(3), stun: b.stunUntil > now,
