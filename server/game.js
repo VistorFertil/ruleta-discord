@@ -1,6 +1,6 @@
-import { randomInt } from 'node:crypto';
 import { BET_TYPES, START_BALANCE, PHASE_MS } from '../shared/roulette.js';
 import { markDirty } from './wallets.js';
+import { Spin } from './chaos.js';
 
 const MAX_BETS_PER_ROUND = 200;
 
@@ -11,6 +11,8 @@ export class Room {
     this.history = [];
     this.result = null;
     this.prev = 0;
+    this.wheelRot = 0;
+    this.spin = null;
     this.lastActive = Date.now();
     this.setPhase('betting', Date.now());
   }
@@ -95,14 +97,35 @@ export class Room {
     return null;
   }
 
+  // Física del giro (se llama seguido mientras la bola está en juego)
+  step(dt, now) {
+    this.spin?.step(dt, now);
+  }
+
+  moveBat(id, x, y) {
+    if (this.spin && this.players.has(id)) this.spin.moveBat(id, x, y, Date.now());
+  }
+
+  swing(id, x, y) {
+    if (this.spin && this.players.has(id)) this.spin.swing(id, x, y, Date.now());
+  }
+
   // Devuelve true si cambió de fase
   tick(now) {
-    if (now < this.endsAt) return false;
+    if (this.phase === 'spinning') {
+      if (!this.spin.done(now)) return false;
+    } else if (now < this.endsAt) {
+      return false;
+    }
     if (this.phase === 'betting') {
       this.prev = this.history[0] ?? 0;
-      this.result = randomInt(37);
+      this.result = null;
+      this.spin = new Spin(now, this.wheelRot);
       this.setPhase('spinning', now);
     } else if (this.phase === 'spinning') {
+      this.result = this.spin.result;
+      this.wheelRot = ((this.spin.rot % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      this.spin = null;
       this.settle();
       this.history.unshift(this.result);
       this.history.length = Math.min(this.history.length, 16);
@@ -137,8 +160,10 @@ export class Room {
       startedAt: this.startedAt,
       endsAt: this.endsAt,
       serverNow: Date.now(),
-      result: this.phase === 'betting' ? null : this.result,
+      result: this.phase === 'result' ? this.result : null,
       prev: this.prev,
+      wheelRot: this.wheelRot,
+      spin: this.spin ? this.spin.frame(Date.now(), false) : null,
       history: this.history,
       players: [...this.players.values()]
         .filter((p) => p.online > 0 || p.bets.length)
