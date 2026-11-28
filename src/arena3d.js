@@ -3,13 +3,17 @@
 // y se mandan movimiento ('bat') y disparos ('shoot').
 import * as THREE from 'three';
 import { WHEEL } from '../shared/roulette.js';
-import { ballRadius, S3D, EYE3D, BALL3D, ballHeight3D } from '../shared/chaos.js';
+import { GEO, BAT, S3D, EYE3D, BALL3D, ballHeight3D, diamondPsi } from '../shared/chaos.js';
 import { drawWheel } from './wheel.js';
 
 const TAU = Math.PI * 2;
 const SEG = TAU / WHEEL.length;
 const MOVE_SPEED = 3.2; // unidades de mundo por segundo
 const LIMIT = 1.12;     // límite de movimiento (coordenadas normalizadas)
+const CONE_H = 1.1;     // altura del cono central
+
+// Altura del cono central a un radio normalizado (0 fuera del cono)
+const coneHeightAt = (rho) => CONE_H * Math.max(0, Math.min(1, (GEO.cone * S3D - rho * S3D) / (GEO.cone * S3D - 1.2)));
 
 export class Arena3D {
   constructor(root, { send, serverNow, me, nameOf, colorOf, onEvent }) {
@@ -34,6 +38,7 @@ export class Arena3D {
     this.fallback = false; // sin pointer lock: arrastrar para mirar, clic para disparar
     this.drag = null;
     this.touch = { move: null, look: null };
+    this.tmp = new THREE.Vector3();
     this.buildDom();
     this.buildScene();
     this.bindInput();
@@ -119,27 +124,47 @@ export class Arena3D {
     this.wheel = new THREE.Group();
     this.wheel.add(disc);
 
-    // Torreta dorada al centro (gira con la rueda)
+    // Cono central (la bola no puede subir) con anillos dorados
     const gold = new THREE.MeshStandardMaterial({ color: 0xd8b45a, metalness: 0.85, roughness: 0.25 });
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 2.2, 24), gold);
-    post.position.y = 1.1;
-    post.castShadow = true;
-    this.wheel.add(post);
-    for (let k = 0; k < 4; k++) {
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 12), gold);
-      arm.rotation.z = Math.PI / 2;
-      arm.rotation.y = (k * Math.PI) / 4;
-      arm.position.y = 2.0;
-      this.wheel.add(arm);
-      for (const sgn of [-1, 1]) {
-        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), gold);
-        knob.position.set(Math.cos((k * Math.PI) / 4) * 1.6 * sgn, 2.0, -Math.sin((k * Math.PI) / 4) * 1.6 * sgn);
-        this.wheel.add(knob);
-      }
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.2, GEO.cone * S3D, CONE_H, 64),
+      new THREE.MeshStandardMaterial({ color: 0x6b3d1c, roughness: 0.55, metalness: 0.15 }),
+    );
+    cone.position.y = CONE_H / 2;
+    cone.castShadow = true;
+    cone.receiveShadow = true;
+    this.wheel.add(cone);
+    for (const [r, y] of [[1.2, CONE_H], [GEO.cone * S3D, 0.03]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.07, 8, 64), gold);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
+      this.wheel.add(ring);
     }
-    const top = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 16), gold);
-    top.position.y = 2.35;
-    this.wheel.add(top);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), gold);
+    knob.position.y = CONE_H + 0.05;
+    this.wheel.add(knob);
+
+    // Divisores entre bolsillos (metálicos, giran con la rueda)
+    const fretLen = (GEO.track - GEO.cone) * S3D - 0.1;
+    const fretGeo = new THREE.BoxGeometry(0.05, 0.13, fretLen);
+    for (let i = 0; i < GEO.frets; i++) {
+      const psi = ((i + 0.5) * Math.PI * 2) / GEO.frets;
+      const fret = new THREE.Mesh(fretGeo, gold);
+      const rc = ((GEO.track + GEO.cone) / 2) * S3D;
+      fret.position.set(Math.sin(psi) * rc, 0.06, -Math.cos(psi) * rc);
+      fret.rotation.y = Math.PI - psi;
+      this.wheel.add(fret);
+    }
+    // Deflectores en forma de diamante
+    const diaGeo = new THREE.OctahedronGeometry(GEO.diamondR * S3D * 1.05);
+    for (let k = 0; k < GEO.diamonds; k++) {
+      const psi = diamondPsi(k);
+      const d = new THREE.Mesh(diaGeo, gold);
+      d.scale.y = 0.85;
+      d.position.set(Math.sin(psi) * GEO.diamondRho * S3D, 0.28, -Math.cos(psi) * GEO.diamondRho * S3D);
+      d.castShadow = true;
+      this.wheel.add(d);
+    }
     scene.add(this.wheel);
 
     // Pista inclinada y aro de madera (fijos)
@@ -180,7 +205,8 @@ export class Arena3D {
     this.elephant = buildElephant();
     this.elephant.scale.setScalar(1.25);
     scene.add(this.elephant);
-    this.eleState = { x: 0, y: 0, face: 0, pushAt: 0 };
+    this.eleState = { x: 0, y: 0, face: 0, pushAt: 0, throwAt: 0 };
+    this.rotNow = 0;
 
     // Mi pistola (pegada a la cámara)
     this.gun = buildGun(0xd9b65c);
@@ -188,7 +214,9 @@ export class Arena3D {
     this.gun.position.set(0.24, -0.2, -0.5);
     this.camera.add(new THREE.PointLight(0xffffff, 1.2, 2));
     this.camera.add(this.gun);
-    scene.add(this.camera);
+    this.rig = new THREE.Group();   // la cámara va sobre la rueda: giras con ella
+    this.wheel.add(this.rig);
+    this.rig.add(this.camera);
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -272,6 +300,8 @@ export class Arena3D {
       this.feed(`${name(e.by)} noqueó a ${e.who === this.me() ? 'ti' : this.nameOf(e.who)}`);
     } else if (e.type === 'block') {
       this.pop(new THREE.Vector3(e.x * S3D, 3.4, e.y * S3D), '¡Bloqueado!', '#7fd3ff');
+    } else if (e.type === 'throw') {
+      this.eleState.throwAt = performance.now();
     } else if (e.type === 'push') {
       this.eleState.pushAt = performance.now();
       this.pop(new THREE.Vector3(e.x * S3D, 3.6, e.y * S3D), '¡FUERA!', '#ff6b6b');
@@ -390,6 +420,7 @@ export class Arena3D {
       const r = this.canvas.getBoundingClientRect();
       ndc = new THREE.Vector2(((sx - r.left) / r.width) * 2 - 1, -((sy - r.top) / r.height) * 2 + 1);
     }
+    this.scene.updateMatrixWorld(true);
     ray.setFromCamera(ndc, this.camera);
     const d = ray.ray.direction;
     this.sendPos(true);
@@ -398,11 +429,13 @@ export class Arena3D {
     this.onEvent?.({ type: 'myshot' });
   }
 
+  // La rueda te arrastra, así que el servidor recibe tu posición en el mundo (no la local)
   sendPos(force) {
     const t = performance.now();
-    if (!force && t - this.lastSent < 50) return;
+    if (!force && t - this.lastSent < 40) return;
     this.lastSent = t;
-    this.send({ t: 'bat', x: +this.pos.x.toFixed(3), y: +this.pos.y.toFixed(3) });
+    const w = toWorld(this.pos.x, this.pos.y, this.rotNow);
+    this.send({ t: 'pos', x: +w.x.toFixed(3), y: +w.y.toFixed(3) });
   }
 
   // ---------- Cuadro a cuadro ----------
@@ -416,10 +449,17 @@ export class Arena3D {
     const meSrv = f?.bats.find((b) => b.id === me);
     const stun = !!meSrv?.stun;
 
+    // Rueda (extrapolada). El jugador y la cámara viven en su marco de referencia.
+    const sdt = f ? Math.max(0, Math.min(0.12, (this.serverNow() - f.ts) / 1000)) : 0;
+    const rot = f ? f.rot + f.rw * sdt : 0;
+    this.rotNow = rot;
+    this.wheel.rotation.y = -rot;
+
     // Movimiento
     if (stun && meSrv) {
-      this.pos.x += (meSrv.x - this.pos.x) * 0.25;
-      this.pos.y += (meSrv.y - this.pos.y) * 0.25;
+      const l = toLocal(meSrv.x, meSrv.y, rot);
+      this.pos.x += (l.x - this.pos.x) * 0.25;
+      this.pos.y += (l.y - this.pos.y) * 0.25;
     } else {
       let fx = 0, fz = 0;
       const k = this.keys;
@@ -438,11 +478,11 @@ export class Arena3D {
         const wz = -fx * s + fz * c;
         this.pos.x = clamp(this.pos.x + (wx * MOVE_SPEED * dt) / S3D, -LIMIT, LIMIT);
         this.pos.y = clamp(this.pos.y + (wz * MOVE_SPEED * dt) / S3D, -LIMIT, LIMIT);
-        this.sendPos();
       }
     }
+    this.sendPos();
 
-    // Cámara
+    // Cámara (hija de la rueda)
     const bob = stun ? Math.sin(now / 50) * 0.08 : 0;
     this.camera.position.set(this.pos.x * S3D, EYE3D + bob, this.pos.y * S3D);
     this.camera.rotation.set(this.pitch + (stun ? Math.sin(now / 80) * 0.15 : 0), this.yaw, stun ? Math.sin(now / 70) * 0.2 : 0, 'YXZ');
@@ -451,28 +491,47 @@ export class Arena3D {
     this.gun.rotation.x = this.recoil * 0.35;
 
     if (f) {
-      // Rueda y bola extrapoladas como en 2D
-      const sdt = Math.max(0, Math.min(0.25, (this.serverNow() - f.ts) / 1000));
-      const rot = f.rot + f.rw * sdt;
-      this.wheel.rotation.y = -rot;
-      const a = f.locked ? rot + f.pocket * SEG : f.a + f.w * sdt;
-      const R = ballRadius(f.r) * S3D;
-      this.ball.position.set(Math.sin(a) * R, ballHeight3D(f.r), -Math.cos(a) * R);
-      this.halo.position.set(this.ball.position.x, 0.02 + (f.r > 0.5 ? 0.35 : 0), this.ball.position.z);
-      this.halo.material.opacity = f.locked ? 0 : 0.35 + 0.25 * Math.sin(now / 120);
-
       // Croupier
       const es = this.eleState;
-      const tx = f.c[0], ty = f.c[1];
-      const mvx = tx - es.x, mvy = ty - es.y;
+      const mvx = f.c[0] - es.x, mvy = f.c[1] - es.y;
       es.x += mvx * 0.3; es.y += mvy * 0.3;
-      if (Math.hypot(mvx, mvy) > 0.002) es.face = Math.atan2(mvx, mvy);
+      if (f.hold) es.face = Math.atan2(es.x, es.y);          // mira hacia afuera para lanzar
+      else if (Math.hypot(mvx, mvy) > 0.002) es.face = Math.atan2(mvx, mvy);
       const pushK = Math.max(0, 1 - (now - es.pushAt) / 350);
-      this.elephant.position.set(es.x * S3D, Math.abs(Math.sin(now / 140)) * 0.25, es.y * S3D);
-      this.elephant.rotation.y = lerpAngle(this.elephant.rotation.y, es.face, 0.15);
-      this.elephant.userData.trunk.rotation.x = -0.4 - pushK * 1.2 + Math.sin(now / 200) * 0.15;
-      this.elephant.userData.earL.rotation.y = 0.3 + Math.sin(now / 110) * 0.25;
-      this.elephant.userData.earR.rotation.y = -0.3 - Math.sin(now / 110) * 0.25;
+      const throwK = Math.max(0, 1 - (now - es.throwAt) / 450);
+      const el = this.elephant;
+      el.position.set(es.x * S3D, coneHeightAt(Math.hypot(es.x, es.y)) + (f.hold ? 0 : Math.abs(Math.sin(now / 140)) * 0.25), es.y * S3D);
+      el.rotation.y = lerpAngle(el.rotation.y, es.face, f.hold ? 0.3 : 0.15);
+      const u = el.userData;
+      u.trunk.rotation.x = f.hold ? -1.35 + Math.sin(now / 55) * 0.07 : -0.4 - pushK * 1.2 + Math.sin(now / 200) * 0.15 + throwK * 1.3;
+      u.head.rotation.x = f.hold ? -0.3 : throwK * 0.45;
+      u.earL.rotation.y = 0.3 + Math.sin(now / 110) * 0.25;
+      u.earR.rotation.y = -0.3 - Math.sin(now / 110) * 0.25;
+      el.updateMatrixWorld(true);
+
+      // Bola: extrapolada con su velocidad; mientras la sostiene va en la punta de la trompa
+      let bx, by, bz, rho;
+      if (f.locked) {
+        const a = rot + f.pocket * SEG;
+        bx = Math.sin(a) * GEO.rest; by = -Math.cos(a) * GEO.rest; bz = 0;
+      } else {
+        bx = f.bx + f.bvx * sdt; by = f.by + f.bvy * sdt; bz = Math.max(0, f.bz);
+      }
+      rho = Math.hypot(bx, by) || 1e-6;
+      if (!f.locked) {
+        const rc = clamp(rho, GEO.cone + 0.032, GEO.wall - 0.032);
+        bx *= rc / rho; by *= rc / rho; rho = rc;
+      }
+      if (f.hold) {
+        u.tip.getWorldPosition(this.tmp);
+        this.ball.position.copy(this.tmp);
+        this.ball.position.y += BALL3D * 0.8;
+      } else {
+        this.ball.position.set(bx * S3D, ballHeight3D(rho) + bz * S3D, by * S3D);
+      }
+      this.halo.position.set(this.ball.position.x, 0.02 + (rho > 0.84 ? 0.3 : 0), this.ball.position.z);
+      this.halo.material.opacity = f.locked || f.hold ? 0 : 0.35 + 0.25 * Math.sin(now / 120);
+      this.halo.visible = !f.hold;
 
       // Otros jugadores
       const seen = new Set();
@@ -487,20 +546,25 @@ export class Arena3D {
           this.avatars.set(b.id, av);
         }
         const px = av.position.x, pz = av.position.z;
-        av.position.x += (b.x * S3D - px) * 0.35;
-        av.position.z += (b.y * S3D - pz) * 0.35;
+        av.position.x += (b.x * S3D - px) * 0.4;
+        av.position.z += (b.y * S3D - pz) * 0.4;
         const toBall = Math.atan2(this.ball.position.x - av.position.x, this.ball.position.z - av.position.z);
         av.rotation.y = lerpAngle(av.rotation.y, toBall + Math.PI, 0.2);
         av.userData.body.rotation.z = b.stun ? Math.sin(now / 60) * 0.5 : 0;
         av.userData.stars.visible = b.stun;
         av.userData.stars.rotation.y = now / 200;
+        // los de bate (2D) cargan un bate gigante; los de pistola, su arma
+        const isBat = b.m === 'b';
+        av.userData.batHolder.visible = isBat;
+        av.userData.gun.visible = !isBat;
+        if (isBat) av.userData.batHolder.rotation.y = -b.a - av.rotation.y;
       }
       for (const [id, av] of this.avatars) {
         if (!seen.has(id)) { this.scene.remove(av); this.avatars.delete(id); }
       }
 
       // HUD
-      this.$('.a3-phase').textContent = f.locked ? 'No va más' : stun ? '¡Aturdido!' : '¡A disparar! Pégale a la bola';
+      this.$('.a3-phase').textContent = f.locked ? 'No va más' : f.hold ? 'El croupier va a lanzar la bola…' : stun ? '¡Aturdido!' : '¡A disparar! Pégale a la bola';
       this.$('.a3-stun').classList.toggle('hidden', !stun);
       this.$('.a3-cross').classList.toggle('hidden', !(this.locked || window.matchMedia?.('(pointer: coarse)').matches));
     }
@@ -629,8 +693,11 @@ function buildElephant() {
   trunkMesh.castShadow = true;
   trunk.add(trunkMesh);
   head.add(trunk);
+  const tip = new THREE.Object3D();   // punta de la trompa: ahí sostiene la bola
+  tip.position.set(0, -0.2, 0.85);
+  trunk.add(tip);
 
-  g.userData = { trunk, earL, earR };
+  g.userData = { trunk, earL, earR, head, tip };
   return g;
 }
 
@@ -684,6 +751,17 @@ function buildAvatar(color, name) {
   gun.scale.setScalar(0.9);
   gun.position.set(0.22, 0.5, -0.2);
   body.add(gun);
+  const batHolder = new THREE.Group();
+  const batMesh = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.2, BAT.L * S3D - 0.4, 6, 12),
+    new THREE.MeshStandardMaterial({ color: 0xc58b45, roughness: 0.6 }),
+  );
+  batMesh.rotation.z = Math.PI / 2;
+  batMesh.position.set((BAT.L * S3D) / 2, 0.7, 0);
+  batMesh.castShadow = true;
+  batHolder.add(batMesh);
+  batHolder.visible = false;
+  g.add(batHolder);
   const label = nameSprite(name, color);
   label.position.y = 1.35;
   g.add(label);
@@ -695,7 +773,7 @@ function buildAvatar(color, name) {
   }
   stars.visible = false;
   g.add(stars);
-  g.userData = { body, stars };
+  g.userData = { body, stars, batHolder, gun };
   return g;
 }
 
@@ -718,6 +796,16 @@ function nameSprite(name, color) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false }));
   s.scale.set(1.2, 0.3, 1);
   return s;
+}
+
+// Coordenadas normalizadas entre el marco de la rueda (local) y el mundo
+function toWorld(x, y, rot) {
+  const a = Math.atan2(x, -y) + rot, r = Math.hypot(x, y);
+  return { x: Math.sin(a) * r, y: -Math.cos(a) * r };
+}
+function toLocal(x, y, rot) {
+  const a = Math.atan2(x, -y) - rot, r = Math.hypot(x, y);
+  return { x: Math.sin(a) * r, y: -Math.cos(a) * r };
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
