@@ -104,17 +104,27 @@ export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
     const th = rot + diamondPsi(k) - Math.PI / 2;
     ctx.save();
     ctx.translate(Math.cos(th) * GEO.diamondRho * R, Math.sin(th) * GEO.diamondRho * R);
-    ctx.rotate(th + Math.PI / 4);
-    const d = GEO.diamondR * R * 0.95;
-    const g = ctx.createLinearGradient(-d, -d, d, d);
-    g.addColorStop(0, '#fff1c1');
-    g.addColorStop(0.5, '#d8b45a');
-    g.addColorStop(1, '#8a6a1e');
-    ctx.fillStyle = g;
-    ctx.fillRect(-d, -d, d * 2, d * 2);
-    ctx.strokeStyle = 'rgba(0,0,0,.55)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(-d, -d, d * 2, d * 2);
+    ctx.rotate(th);                       // eje x = radial
+    const a = GEO.diamondR * R * 1.0;     // semieje radial
+    const w = GEO.diamondR * R * 0.62;    // semieje tangencial
+    // cuatro facetas con luz desde arriba-izquierda
+    const facets = [
+      [[a, 0], [0, -w], '#fff3c4'],
+      [[0, -w], [-a, 0], '#e2bd62'],
+      [[-a, 0], [0, w], '#a77f2a'],
+      [[0, w], [a, 0], '#c9a043'],
+    ];
+    for (const [p1, p2, col] of facets) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(a, 0); ctx.lineTo(0, -w); ctx.lineTo(-a, 0); ctx.lineTo(0, w); ctx.closePath();
+    ctx.strokeStyle = 'rgba(40,25,0,.7)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
     ctx.restore();
   }
 
