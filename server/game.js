@@ -110,6 +110,10 @@ export class Room {
     if (this.spin && this.players.has(id)) this.spin.swing(id, x, y, Date.now());
   }
 
+  shoot(id, dir) {
+    if (this.spin && this.players.has(id)) this.spin.shoot(id, dir, Date.now());
+  }
+
   // Devuelve true si cambió de fase
   tick(now) {
     if (this.phase === 'spinning') {
