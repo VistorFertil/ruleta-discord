@@ -25,6 +25,65 @@ export function wheelPose(state, now, live) {
   return { rot, ball: { x: Math.sin(a) * GEO.rest, y: -Math.cos(a) * GEO.rest, z: 0 } };
 }
 
+const layerCache = new WeakMap();
+function layersFor(canvas, S, c, R) {
+  let L = layerCache.get(canvas);
+  if (L && L.S === S) return L;
+  const mk = (fn) => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const x = cv.getContext('2d');
+    x.translate(c, c);
+    fn(x);
+    return cv;
+  };
+  const rTrack = R * 0.95, rOut = R * 0.84, rNum = R * 0.70, rIn = R * 0.56;
+  L = { S };
+  L.bg = mk((x) => {
+    const wood = x.createRadialGradient(0, 0, R * 0.8, 0, 0, R);
+    wood.addColorStop(0, '#3b2210');
+    wood.addColorStop(0.6, '#6b3d1c');
+    wood.addColorStop(1, '#2b170a');
+    disc(x, R, wood);
+    disc(x, rTrack, '#1d130b');
+    ring(x, rTrack, '#c9a24a', 2);
+  });
+  L.pk = mk((x) => {
+    x.font = `bold ${Math.round(R * 0.068)}px system-ui, sans-serif`;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    WHEEL.forEach((n, i) => {
+      const mid = -Math.PI / 2 + i * SEG;
+      const a0 = mid - SEG / 2;
+      const a1 = mid + SEG / 2;
+      x.beginPath();
+      x.arc(0, 0, rOut, a0, a1);
+      x.arc(0, 0, rIn, a1, a0, true);
+      x.closePath();
+      x.fillStyle = COLORS[colorOf(n)];
+      x.fill();
+      x.strokeStyle = '#c9a24a';
+      x.lineWidth = 1.2;
+      x.stroke();
+      x.save();
+      x.rotate(i * SEG);
+      x.fillStyle = '#f3ead2';
+      x.fillText(String(n), 0, -(rOut + rNum) / 2 - R * 0.02);
+      x.restore();
+    });
+    ring(x, rNum - R * 0.03, 'rgba(201,162,74,.7)', 1);
+  });
+  L.cone = mk((x) => {
+    const cone = x.createRadialGradient(-R * 0.1, -R * 0.1, R * 0.05, 0, 0, rIn);
+    cone.addColorStop(0, '#8a5a2b');
+    cone.addColorStop(1, '#3a2110');
+    disc(x, rIn, cone);
+    ring(x, rIn, '#c9a24a', 2);
+  });
+  layerCache.set(canvas, L);
+  return L;
+}
+
 export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
   const S = ctx.canvas.width;
   const c = S / 2;
@@ -38,47 +97,14 @@ export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
   ctx.save();
   ctx.translate(c, c);
 
-  // Aro de madera
-  const wood = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R);
-  wood.addColorStop(0, '#3b2210');
-  wood.addColorStop(0.6, '#6b3d1c');
-  wood.addColorStop(1, '#2b170a');
-  disc(ctx, R, wood);
-  disc(ctx, rTrack, '#1d130b');
-  ring(ctx, rTrack, '#c9a24a', 2);
-
-  // Bolsillos
-  ctx.font = `bold ${Math.round(R * 0.068)}px system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  WHEEL.forEach((n, i) => {
-    const mid = -Math.PI / 2 + rot + i * SEG;
-    const a0 = mid - SEG / 2;
-    const a1 = mid + SEG / 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, rOut, a0, a1);
-    ctx.arc(0, 0, rIn, a1, a0, true);
-    ctx.closePath();
-    ctx.fillStyle = COLORS[colorOf(n)];
-    ctx.fill();
-    ctx.strokeStyle = '#c9a24a';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.save();
-    ctx.rotate(rot + i * SEG);
-    ctx.fillStyle = '#f3ead2';
-    ctx.fillText(String(n), 0, -(rOut + rNum) / 2 - R * 0.02);
-    ctx.restore();
-  });
-  ring(ctx, rNum - R * 0.03, 'rgba(201,162,74,.7)', 1);
-
-  // Cono central
-  const cone = ctx.createRadialGradient(-R * 0.1, -R * 0.1, R * 0.05, 0, 0, rIn);
-  cone.addColorStop(0, '#8a5a2b');
-  cone.addColorStop(1, '#3a2110');
-  disc(ctx, rIn, cone);
-  ring(ctx, rIn, '#c9a24a', 2);
+  // Capas estáticas pre-dibujadas: dibujar 37 bolsillos con texto en cada cuadro era lo que trababa la rueda
+  const L = layersFor(ctx.canvas, S, c, R);
+  ctx.drawImage(L.bg, -c, -c);
+  ctx.save();
+  ctx.rotate(rot);
+  ctx.drawImage(L.pk, -c, -c);
+  ctx.restore();
+  ctx.drawImage(L.cone, -c, -c);
 
   // Torreta dorada
   ctx.save();
