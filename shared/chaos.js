@@ -23,7 +23,7 @@ export const GEO = {
   diamondR: 0.028,
   diamonds: 12,
   diamondOffset: 0.13,
-  frets: 37,
+  frets: 38,
 };
 export const BALL_R = 0.032;
 // Cada deflector queda centrado sobre un bolsillo (giran con la rueda)
