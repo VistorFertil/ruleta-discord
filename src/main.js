@@ -291,13 +291,28 @@ function onPhase(prev) {
     let line = `¡${n} ${nombre}!`;
     if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
     else if (state.players.some((p) => p.lastBet)) line += ' La casa gana esta vez.';
-    say(line);
+    if (winners.length) {
+      // un jugador ganó: la casa pierde
+      say('¡Mató todo!');
+      setTimeout(() => { if (state?.phase === 'result') say(line); }, 1800);
+    } else say(line);
     if (prev === 'spinning' && mine?.lastBet) {
       if (mine.lastWin > 0) sound.win(mine.lastWin >= mine.lastBet * 5);
       else sound.lose();
     }
   }
 }
+
+// De vez en cuando el elefante suelta su frase
+let lastRandomSay = 0;
+function randomSay() {
+  if (!state || (state.phase !== 'betting' && state.phase !== 'spinning')) return;
+  const t = performance.now();
+  if (t - lastRandomSay < 30000 || Math.random() > 0.35) return;
+  lastRandomSay = t;
+  say('¡Mató todo Felipito 6 7!');
+}
+setInterval(randomSay, 5000);
 
 function croupierTick() {
   if (!state || state.phase !== 'betting') return;
