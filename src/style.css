@@ -82,7 +82,7 @@ main {
 .table {
   display: grid;
   grid-template-columns: 1.1fr repeat(12, 1fr) 1.1fr;
-  grid-template-rows: repeat(3, minmax(38px, 1fr)) 40px 40px;
+  grid-template-rows: repeat(6, minmax(19px, 1fr)) 40px 40px;
   gap: 3px;
   padding: 10px;
   background: linear-gradient(var(--felt), var(--felt-dark));
