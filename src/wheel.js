@@ -22,7 +22,7 @@ export function wheelPose(state, now, live) {
   const n = state.phase === 'result' ? state.result : state.history[0];
   if (n == null) return { rot, ball: null };
   const a = rot + WHEEL.indexOf(n) * SEG;
-  return { rot, ball: { x: Math.sin(a) * GEO.rest, y: -Math.cos(a) * GEO.rest, z: 0 } };
+  return { rot, ball: { x: Math.sin(a) * GEO.seat, y: -Math.cos(a) * GEO.seat, z: 0 } };
 }
 
 const layerCache = new WeakMap();
