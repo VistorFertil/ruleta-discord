@@ -111,7 +111,7 @@ export class Chaos {
     }
     if (f.locked) {
       const a = rot + f.pocket * SEG;
-      return { rot, ball: { x: Math.sin(a) * GEO.rest, y: -Math.cos(a) * GEO.rest, z: 0 }, speed: 0, rho: GEO.rest };
+      return { rot, ball: { x: Math.sin(a) * GEO.seat, y: -Math.cos(a) * GEO.seat, z: 0 }, speed: 0, rho: GEO.seat };
     }
     let x = f.bx + f.bvx * dt, y = f.by + f.bvy * dt;
     const r = Math.hypot(x, y) || 1e-6;
