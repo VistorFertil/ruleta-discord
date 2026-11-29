@@ -1,4 +1,4 @@
-import { WHEEL, colorOf } from '../shared/roulette.js';
+import { WHEEL, colorOf, label } from '../shared/roulette.js';
 import { GEO, diamondPsi } from '../shared/chaos.js';
 
 const TAU = Math.PI * 2;
@@ -68,7 +68,7 @@ function layersFor(canvas, S, c, R) {
       x.save();
       x.rotate(i * SEG);
       x.fillStyle = '#f3ead2';
-      x.fillText(String(n), 0, -(rOut + rNum) / 2 - R * 0.02);
+      x.fillText(label(n), 0, -(rOut + rNum) / 2 - R * 0.02);
       x.restore();
     });
     ring(x, rNum - R * 0.03, 'rgba(201,162,74,.7)', 1);
