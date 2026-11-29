@@ -1,11 +1,11 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import { colorOf, betWins, START_BALANCE } from '../shared/roulette.js';
+import { colorOf, betWins, START_BALANCE, WHEEL, label } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
 import * as sound from './audio.js';
 import { Chaos } from './chaos.js';
 import { GEO } from '../shared/chaos.js';
 
-const SEG = (Math.PI * 2) / 37;
+const SEG = (Math.PI * 2) / WHEEL.length;
 import './style.css';
 
 const CLIENT_ID = import.meta.env.VITE_DISCORD_CLIENT_ID;
@@ -160,19 +160,20 @@ function buildTable() {
     t.appendChild(el);
   };
 
-  cell('0', 'n', 0, 'green num', 1, 1, 1, 3);
+  cell('00', 'n', 37, 'green num', 1, 1, 1, 3);
+  cell('0', 'n', 0, 'green num', 1, 4, 1, 3);
   for (let c = 0; c < 12; c++) {
     for (let r = 0; r < 3; r++) {
       const n = 3 * c + (3 - r);
-      cell(String(n), 'n', n, `${colorOf(n)} num`, c + 2, r + 1);
+      cell(String(n), 'n', n, `${colorOf(n)} num`, c + 2, r * 2 + 1, 1, 2);
     }
   }
-  for (let r = 0; r < 3; r++) cell('2:1', 'col', 3 - r, 'outside', 14, r + 1);
-  ['1ª 12', '2ª 12', '3ª 12'].forEach((l, i) => cell(l, 'dozen', i + 1, 'outside', 2 + i * 4, 4, 4));
+  for (let r = 0; r < 3; r++) cell('2:1', 'col', 3 - r, 'outside', 14, r * 2 + 1, 1, 2);
+  ['1ª 12', '2ª 12', '3ª 12'].forEach((l, i) => cell(l, 'dozen', i + 1, 'outside', 2 + i * 4, 7, 4));
   [
     ['1-18', 'low'], ['PAR', 'even'], ['<i class="dia red"></i>', 'red'],
     ['<i class="dia black"></i>', 'black'], ['IMPAR', 'odd'], ['19-36', 'high'],
-  ].forEach(([l, k], i) => cell(l, k, null, 'outside', 2 + i * 2, 5, 2));
+  ].forEach(([l, k], i) => cell(l, k, null, 'outside', 2 + i * 2, 8, 2));
 
   const chips = $('chips');
   for (const v of [...CHIPS, 'all']) {
@@ -288,7 +289,7 @@ function onPhase(prev) {
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
     arena?.finish(n, colorOf(n));
     const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
-    let line = `¡${n} ${nombre}!`;
+    let line = `¡${label(n)} ${nombre}!`;
     if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
     else if (state.players.some((p) => p.lastBet)) line += ' La casa gana esta vez.';
     if (winners.length) {
@@ -421,7 +422,7 @@ function render() {
 
   // Historial
   $('history').innerHTML = state.history
-    .map((n, i) => `<span class="h ${colorOf(n)} ${i === 0 ? 'last' : ''}">${n}</span>`)
+    .map((n, i) => `<span class="h ${colorOf(n)} ${i === 0 ? 'last' : ''}">${label(n)}</span>`)
     .join('');
 
   // Jugadores
@@ -450,7 +451,7 @@ function render() {
       const nombre = { red: 'ROJO', black: 'NEGRO', green: 'VERDE' }[colorOf(n)];
       let line = '';
       if (mine?.lastBet) line = mine.lastWin > 0 ? `<div class="up">Ganaste ${mine.lastWin.toLocaleString('es-CL')}</div>` : `<div class="down">Perdiste ${mine.lastBet.toLocaleString('es-CL')}</div>`;
-      banner.innerHTML = `<div class="bn ${colorOf(n)}">${n}</div><div class="bc">${nombre}</div>${line}`;
+      banner.innerHTML = `<div class="bn ${colorOf(n)}">${label(n)}</div><div class="bc">${nombre}</div>${line}`;
       banner.classList.remove('hidden');
     }
   } else {
@@ -507,7 +508,7 @@ function renderStats() {
     const ranked = counts.map((c, n) => [n, c]);
     const hot = [...ranked].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 5);
     const cold = [...ranked].sort((a, b) => a[1] - b[1] || a[0] - b[0]).slice(0, 5);
-    const chips = (list) => list.map(([n, c]) => `<span class="h ${colorOf(n)}">${n}<small>${c}</small></span>`).join('');
+    const chips = (list) => list.map(([n, c]) => `<span class="h ${colorOf(n)}">${label(n)}<small>${c}</small></span>`).join('');
     el.innerHTML = `<div class="st-title">Últimas ${total} jugadas</div>
       <div class="st-bar"><i class="red" style="width:${pr}%"></i><i class="green" style="width:${pg}%"></i><i class="black" style="width:${pb}%"></i></div>
       <div class="st-legend"><span>Rojo ${pr}%</span><span>Verde ${pg}%</span><span>Negro ${pb}%</span></div>
