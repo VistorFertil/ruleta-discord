@@ -62,7 +62,7 @@ const best = (key) =>
   [...records.values()].filter((r) => r[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 5).map((r) => ({ name: r.name, v: r[key] }));
 
 export function snapshot() {
-  const counts = new Array(37).fill(0);
+  const counts = new Array(38).fill(0);
   for (const n of spins) counts[n]++;
   return {
     t: 'stats',
