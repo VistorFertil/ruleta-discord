@@ -17,7 +17,8 @@ export const CHAOS = {
 export const GEO = {
   wall: 0.95,           // borde de la pista
   track: 0.84,          // la pista inclinada empieza aquí
-  rest: 0.67,           // centro de los bolsillos
+  rest: 0.67,           // radio de reposo
+  seat: 0.755,          // centro de la casilla numerada
   cone: 0.56,           // cono central
   diamondRho: 0.885,    // deflectores metálicos
   diamondR: 0.028,
