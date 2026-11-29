@@ -307,17 +307,28 @@ export class Spin {
   // Colisiones bate-bola
   batHits(now) {
     const B = this.ball;
+    const pb = this.bprev || { x: B.x, y: B.y };
     for (const b of this.bats.values()) {
       if (b.m !== 'b' || !this.active(b, now)) continue;
-      const dx = Math.cos(b.ang), dy = Math.sin(b.ang);
-      const rx = B.x - b.x, ry = B.y - b.y;
-      const s = clamp((rx * dx + ry * dy) / BAT.L, 0, 1);
-      const px = b.x + dx * s * BAT.L, py = b.y + dy * s * BAT.L;
-      const d = dist(B.x, B.y, px, py);
-      const R = BALL_R + BAT.r;
-      if (d >= R) continue;
+      const pp = b.pp || { x: b.x, y: b.y, ang: b.ang };
+      b.pp = { x: b.x, y: b.y, ang: b.ang };
+      // barrido: se revisa todo el trayecto del cuadro, no solo el punto final (si no, la bola "atraviesa" el bate)
+      const R = BALL_R + BAT.r + 0.015;
+      const dA = Math.atan2(Math.sin(b.ang - pp.ang), Math.cos(b.ang - pp.ang));
+      let hit = null;
+      for (const f of [0.2, 0.4, 0.6, 0.8, 1]) {
+        const bx = pp.x + (b.x - pp.x) * f, by = pp.y + (b.y - pp.y) * f, an = pp.ang + dA * f;
+        const qx = pb.x + (B.x - pb.x) * f, qy = pb.y + (B.y - pb.y) * f;
+        const dx = Math.cos(an), dy = Math.sin(an);
+        const s = clamp(((qx - bx) * dx + (qy - by) * dy) / BAT.L, 0, 1);
+        const px = bx + dx * s * BAT.L, py = by + dy * s * BAT.L;
+        const d = dist(qx, qy, px, py);
+        if (d < R) { hit = { px, py, d, s, dx, dy, qx, qy }; break; }
+      }
+      if (!hit) continue;
+      const { px, py, d, s, dx, dy } = hit;
       let nx, ny;
-      if (d > 1e-6) { nx = (B.x - px) / d; ny = (B.y - py) / d; } else { nx = -dy; ny = dx; }
+      if (d > 1e-6) { nx = (hit.qx - px) / d; ny = (hit.qy - py) / d; } else { nx = -dy; ny = dx; }
       const vpx = b.vx - b.om * dy * s * BAT.L, vpy = b.vy + b.om * dx * s * BAT.L;
       const un = (B.vx - vpx) * nx + (B.vy - vpy) * ny;
       B.x = px + nx * R; B.y = py + ny * R;
@@ -334,6 +345,7 @@ export class Spin {
         }
       }
     }
+    this.bprev = { x: B.x, y: B.y };
   }
 
   // Colisiones bate-bate
