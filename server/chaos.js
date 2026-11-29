@@ -93,7 +93,7 @@ export class Spin {
     const B = this.ball;
     if (this.locked) {
       const a = this.rot + this.pocket * SEG;
-      B.x = Math.sin(a) * GEO.rest; B.y = -Math.cos(a) * GEO.rest;
+      B.x = Math.sin(a) * GEO.seat; B.y = -Math.cos(a) * GEO.seat;
       B.vx = -this.rw * B.y; B.vy = this.rw * B.x; B.z = 0; B.vz = 0;
       return;
     }
@@ -154,7 +154,7 @@ export class Spin {
         const ft = -POCKET_K * Math.sin(TAU * off);
         ax += w * ft * Math.cos(a); ay += w * ft * Math.sin(a);
         const vr = B.vx * nx + B.vy * ny;
-        const fr2 = -RADIAL_K * (rho - GEO.rest) - RADIAL_C * vr;
+        const fr2 = -RADIAL_K * (rho - GEO.seat) - RADIAL_C * vr;
         ax += w * fr2 * nx; ay += w * fr2 * ny;
       }
       B.vx += ax * h; B.vy += ay * h;
