@@ -283,21 +283,21 @@ body.chaos-on { cursor: none; touch-action: none; }
 .gchip.other { min-width: 10px; width: 10px; height: 10px; padding: 0; border-width: 1px; }
 .gchip.win { box-shadow: 0 0 0 3px #ffe48a, 0 0 14px rgba(255,228,138,.9); }
 
-/* ---------- Rayos del Zelada ---------- */
-.cell.bolt { animation: boltGlow .55s ease-in-out infinite alternate; z-index: 2; }
-.cell.bolt::after { content: attr(data-x); position: absolute; left: 50%; top: -8px; transform: translateX(-50%); background: #ffe14a; color: #2b1a00; font-size: 10px; font-weight: 900; padding: 0 4px; border-radius: 6px; box-shadow: 0 0 8px #ffe14a; pointer-events: none; }
-.cell.bolt.mega { animation-name: megaGlow; }
-.cell.bolt.mega::after { background: #ff4fd8; color: #fff; box-shadow: 0 0 10px #ff4fd8; }
-@keyframes boltGlow { from { box-shadow: 0 0 0 2px #ffe14a inset, 0 0 6px #ffe14a; } to { box-shadow: 0 0 0 3px #fff6b0 inset, 0 0 18px #ffe14a; } }
-@keyframes megaGlow { from { box-shadow: 0 0 0 2px #ff4fd8 inset, 0 0 8px #ff4fd8; } to { box-shadow: 0 0 0 3px #ffd6f6 inset, 0 0 24px #ff4fd8; } }
-#flash { position: fixed; inset: 0; pointer-events: none; z-index: 70; opacity: 0; background: radial-gradient(circle at 50% 25%, rgba(255,255,235,.95), rgba(255,235,140,.45) 45%, transparent 80%); }
-#flash.mega { background: radial-gradient(circle at 50% 25%, rgba(255,220,255,.95), rgba(255,80,220,.55) 45%, transparent 80%); }
+/* ---------- El último toque cobra ---------- */
+.pot { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); z-index: 5; display: flex; align-items: baseline; gap: 6px; padding: 4px 12px; border-radius: 999px; background: linear-gradient(135deg, #2b1a00, #4a2e05); border: 2px solid #f6d36b; color: #fff6d0; box-shadow: 0 0 14px rgba(246,211,107,.45); white-space: nowrap; pointer-events: none; font-size: 12px; }
+.pot .pl { font-size: 10px; letter-spacing: .15em; opacity: .8; }
+.pot b { font-size: 16px; color: #ffd866; }
+.pot .lt { font-size: 11px; opacity: .9; display: inline-flex; align-items: center; gap: 4px; }
+.pot .lt i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.pot.mine { border-color: #fff; box-shadow: 0 0 22px rgba(255,216,102,.95); }
+.pot.bump { animation: bump .35s ease-out; }
+@keyframes bump { 0% { transform: translateX(-50%) scale(1); } 40% { transform: translateX(-50%) scale(1.15); } 100% { transform: translateX(-50%) scale(1); } }
+#flash { position: fixed; inset: 0; pointer-events: none; z-index: 70; opacity: 0; background: radial-gradient(circle at 50% 25%, rgba(255,250,220,.95), rgba(255,210,90,.5) 45%, transparent 80%); }
 #flash.go { animation: flash .8s ease-out; }
 @keyframes flash { 0% { opacity: 0; } 6% { opacity: 1; } 18% { opacity: .15; } 28% { opacity: .9; } 100% { opacity: 0; } }
 body.shake #app { animation: shake .45s; }
 @keyframes shake { 0%,100% { transform: none; } 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-3px, 1px); } 80% { transform: translate(2px, -1px); } }
 .bolt-tag { display: inline-block; margin: 0 0 4px; padding: 1px 10px; border-radius: 10px; background: #ffe14a; color: #2b1a00; font-weight: 900; }
-.bolt-tag.mega { background: #ff4fd8; color: #fff; }
 
 /* ---------- Estadísticas y clasificación ---------- */
 .stats { width: 100%; max-width: 420px; font-size: 12px; background: rgba(0,0,0,.28); border-radius: 10px; padding: 8px 10px; }
