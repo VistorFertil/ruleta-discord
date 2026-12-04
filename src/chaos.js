@@ -327,7 +327,7 @@ export class Chaos {
       s.y += (b.y - s.y) * 0.45;
       s.a = lerpAngle(s.a, b.a, 0.5);
       if (b.m === 'g') drawToken(ctx, R, s.x, s.y, { color: this.colorOf(b.id), name: this.nameOf(b.id), stun: b.stun, now });
-      else drawBat(ctx, R, s.x, s.y, s.a, { color: this.colorOf(b.id), name: this.nameOf(b.id), stun: b.stun, now });
+      else drawBat(ctx, R, s.x, s.y, s.a, { color: this.colorOf(b.id), name: this.nameOf(b.id), stun: b.stun, now, lead: f.lt === b.id });
     }
     const mineSrv = f.bats.find((b) => b.id === me);
     if (mineSrv?.m === 'g') {
@@ -344,7 +344,7 @@ export class Chaos {
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
-        drawBat(ctx, R, mb.x, mb.y, mb.ang, { color: this.colorOf(me), name: stunned ? '¡Aturdido!' : 'Tú', stun: stunned, now, mine: true });
+        drawBat(ctx, R, mb.x, mb.y, mb.ang, { color: this.colorOf(me), name: stunned ? '¡Aturdido!' : 'Tú', stun: stunned, now, mine: true, lead: f.lt === me });
       }
     }
 
@@ -376,7 +376,7 @@ export class Chaos {
 }
 
 // Bate: del mango (x, y) hacia el barril en la dirección del ángulo
-function drawBat(ctx, R, x, y, ang, { color, name, stun, now, mine }) {
+function drawBat(ctx, R, x, y, ang, { color, name, stun, now, mine, lead }) {
   const L = BAT.L * R;
   ctx.save();
   ctx.translate(x * R, y * R);
@@ -393,8 +393,11 @@ function drawBat(ctx, R, x, y, ang, { color, name, stun, now, mine }) {
   ctx.quadraticCurveTo(L * 1.04, 0, L * 0.8, w1 * 0.8);
   ctx.lineTo(0, w0);
   ctx.closePath();
+  // el último que tocó la bola brilla en dorado
+  if (lead) { ctx.shadowColor = '#ffd84a'; ctx.shadowBlur = R * 0.06; }
   ctx.fillStyle = g;
   ctx.fill();
+  ctx.shadowBlur = 0;
   ctx.strokeStyle = mine ? '#fff6d0' : 'rgba(0,0,0,.5)';
   ctx.lineWidth = mine ? 2 : 1;
   ctx.stroke();
