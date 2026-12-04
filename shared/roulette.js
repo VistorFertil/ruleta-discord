@@ -54,23 +54,11 @@ export function payoutOf(kind, value) {
   return kind === 'g' ? 36 / value.length - 1 : BET_TYPES[kind].payout;
 }
 
-// Rayos del Zelada: al cerrar las apuestas el elefante electrifica 1-3 números.
-// Un pleno a un número electrificado paga 35 × multiplicador. Muy rara vez cae el FELIPITO x67.
-export const FELIPITO = 67;
-const BOLT_MULTS = [2, 2, 3, 3, 4, 5, 5, 8, 10];
-export function rollBolts(rand = Math.random) {
-  const k = 1 + Math.floor(rand() * 3);
-  const used = new Set();
-  const out = [];
-  while (out.length < k) {
-    const n = Math.floor(rand() * 38);
-    if (used.has(n)) continue;
-    used.add(n);
-    out.push({ n, x: BOLT_MULTS[Math.floor(rand() * BOLT_MULTS.length)] });
-  }
-  if (rand() < 0.04) out[0].x = FELIPITO;
-  return out;
-}
+// El último toque cobra: un pozo que crece con lo que pierde la mesa.
+// Si el último jugador que tocó la bola con su bate apostó al número que salió, se lo lleva.
+export const POT_BASE = 500;
+export const POT_STEP = 50;   // crece cada ronda
+export const POT_CUT = 0.2;   // y con un 20 % de lo perdido
 
 export function betWins(kind, value, result) {
   const t = BET_TYPES[kind];
