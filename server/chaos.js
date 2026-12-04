@@ -35,6 +35,7 @@ export class Spin {
     this.releasedAt = 0;
     this.enterAt = 0;
     this.respin = null;           // el elefante vuelve a girar la rueda si se frena
+    this.lt = null;               // último jugador que tocó la bola (null = el elefante)
     this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0, stunUntil: 0 };
     this.freeUntil = 0;           // tras un golpe la bola rueda libre un rato
     this.ball = { x: Math.sin(a0) * 0.88, y: -Math.cos(a0) * 0.88, vx: 0, vy: 0, z: HOLD_Z, vz: 0 };
@@ -334,6 +335,7 @@ export class Spin {
       B.x = px + nx * R; B.y = py + ny * R;
       if (un < 0) {
         const j = -(1 + 0.9) * un * 1.08;
+        if (j > 0.3) this.lt = b.id;
         B.vx += j * nx; B.vy += j * ny;
         // sigue el barrido del bate: la bola sale hacia donde lo llevaba
         B.vx += 0.5 * vpx; B.vy += 0.5 * vpy;
@@ -472,6 +474,7 @@ export class Spin {
     B.x = C.x + nx * R; B.y = C.y + ny * R;
     B.vx -= 1.8 * vn * nx; B.vy -= 1.8 * vn * ny;
     B.vz = Math.max(B.vz, Math.min(0.5, 0.08 * -vn));
+    this.lt = null;
     if (now >= C.stunUntil) {
       C.stunUntil = now + CHAOS.stunCroupier;
       this.events.push({ type: 'ehit', x: +C.x.toFixed(3), y: +C.y.toFixed(3) });
@@ -539,6 +542,7 @@ export class Spin {
       pocket: this.pocket,
       hold: this.hold,
       cs: this.c.stunUntil > now,
+      lt: this.lt,
       c: [+this.c.x.toFixed(3), +this.c.y.toFixed(3)],
       bats: [...this.bats.values()].filter((b) => now - b.seen < 3000).map((b) => ({
         id: b.id, m: b.m, x: +b.x.toFixed(3), y: +b.y.toFixed(3), a: +b.ang.toFixed(3), stun: b.stunUntil > now,
