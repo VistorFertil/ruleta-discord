@@ -1,4 +1,6 @@
-import { BET_TYPES, START_BALANCE, PHASE_MS } from '../shared/roulette.js';
+import { BET_TYPES, START_BALANCE, PHASE_MS, payoutOf, rollBolts, groupKey } from '../shared/roulette.js';
+
+const betId = (kind, value) => `${kind}:${Array.isArray(value) ? groupKey(value) : value}`;
 import { markDirty } from './wallets.js';
 import { Spin } from './chaos.js';
 import * as stats from './stats.js';
@@ -14,6 +16,7 @@ export class Room {
     this.prev = 0;
     this.wheelRot = 0;
     this.spin = null;
+    this.bolts = [];
     this.lastActive = Date.now();
     this.setPhase('betting', Date.now());
   }
@@ -59,13 +62,14 @@ export class Room {
     if (this.phase !== 'betting') return 'Apuestas cerradas';
     const type = BET_TYPES[kind];
     if (!type) return 'Apuesta inválida';
-    if (!['n', 'dozen', 'col'].includes(kind)) value = null;
+    if (!['n', 'dozen', 'col', 'g'].includes(kind)) value = null;
+    if (kind === 'g') value = Array.isArray(value) ? value.map(Number).sort((a, b) => a - b) : null;
     if (!type.valid(value)) return 'Apuesta inválida';
     if (!Number.isInteger(amount) || amount <= 0) return 'Monto inválido';
     if (amount > p.balance) return 'No te alcanzan las fichas';
     if (p.bets.length >= MAX_BETS_PER_ROUND) return 'Demasiadas apuestas';
 
-    const existing = p.bets.find((b) => b.kind === kind && b.value === value);
+    const existing = p.bets.find((b) => betId(b.kind, b.value) === betId(kind, value));
     if (existing) existing.amount += amount;
     else p.bets.push({ kind, value, amount });
     p.balance -= amount;
@@ -126,6 +130,7 @@ export class Room {
       this.prev = this.history[0] ?? 0;
       this.result = null;
       this.spin = new Spin(now, this.wheelRot);
+      this.bolts = rollBolts();
       this.setPhase('spinning', now);
     } else if (this.phase === 'spinning') {
       this.result = this.spin.result;
@@ -138,6 +143,7 @@ export class Room {
       this.setPhase('result', now);
     } else {
       for (const p of this.players.values()) p.bets = [];
+      this.bolts = [];
       this.setPhase('betting', now);
     }
     return true;
@@ -150,7 +156,10 @@ export class Room {
       let bet = 0;
       for (const b of p.bets) {
         bet += b.amount;
-        if (BET_TYPES[b.kind].wins(b.value, r)) win += b.amount * (BET_TYPES[b.kind].payout + 1);
+        if (BET_TYPES[b.kind].wins(b.value, r)) {
+          const bolt = b.kind === 'n' && this.bolts.find((x) => x.n === r);
+          win += b.amount * ((bolt ? 35 * bolt.x : payoutOf(b.kind, b.value)) + 1);
+        }
       }
       p.balance += win;
       p.lastWin = win;
@@ -172,6 +181,7 @@ export class Room {
       wheelRot: this.wheelRot,
       spin: this.spin ? this.spin.frame(Date.now(), false) : null,
       history: this.history,
+      bolts: this.phase === 'betting' ? [] : this.bolts,
       players: [...this.players.values()]
         .filter((p) => p.online > 0 || p.bets.length)
         .map((p) => ({
