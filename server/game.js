@@ -1,4 +1,4 @@
-import { BET_TYPES, START_BALANCE, PHASE_MS, payoutOf, rollBolts, groupKey } from '../shared/roulette.js';
+import { BET_TYPES, START_BALANCE, PHASE_MS, payoutOf, groupKey, POT_BASE, POT_STEP, POT_CUT } from '../shared/roulette.js';
 
 const betId = (kind, value) => `${kind}:${Array.isArray(value) ? groupKey(value) : value}`;
 import { markDirty } from './wallets.js';
@@ -16,7 +16,9 @@ export class Room {
     this.prev = 0;
     this.wheelRot = 0;
     this.spin = null;
-    this.bolts = [];
+    this.pot = POT_BASE;
+    this.potWin = null;
+    this.lastTouch = null;
     this.lastActive = Date.now();
     this.setPhase('betting', Date.now());
   }
@@ -130,11 +132,11 @@ export class Room {
       this.prev = this.history[0] ?? 0;
       this.result = null;
       this.spin = new Spin(now, this.wheelRot);
-      this.bolts = rollBolts();
       this.setPhase('spinning', now);
     } else if (this.phase === 'spinning') {
       this.result = this.spin.result;
       this.wheelRot = ((this.spin.rot % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      this.lastTouch = this.spin.lt;
       this.spin = null;
       this.settle();
       stats.addSpin(this.result);
@@ -143,7 +145,8 @@ export class Room {
       this.setPhase('result', now);
     } else {
       for (const p of this.players.values()) p.bets = [];
-      this.bolts = [];
+      this.potWin = null;
+      this.lastTouch = null;
       this.setPhase('betting', now);
     }
     return true;
@@ -151,15 +154,21 @@ export class Room {
 
   settle() {
     const r = this.result;
+    let lost = 0;
+    // El último toque cobra: si quien tocó la bola al final apostó al número que salió, se lleva el pozo
+    const lt = this.players.get(this.lastTouch);
+    const ltWins = !!lt && lt.bets.some((b) => BET_TYPES[b.kind].wins(b.value, r));
     for (const p of this.players.values()) {
       let win = 0;
       let bet = 0;
       for (const b of p.bets) {
         bet += b.amount;
-        if (BET_TYPES[b.kind].wins(b.value, r)) {
-          const bolt = b.kind === 'n' && this.bolts.find((x) => x.n === r);
-          win += b.amount * ((bolt ? 35 * bolt.x : payoutOf(b.kind, b.value)) + 1);
-        }
+        if (BET_TYPES[b.kind].wins(b.value, r)) win += b.amount * (payoutOf(b.kind, b.value) + 1);
+        else lost += b.amount;
+      }
+      if (p === lt && ltWins) {
+        win += this.pot;
+        this.potWin = { id: p.id, name: p.name, amount: this.pot };
       }
       p.balance += win;
       p.lastWin = win;
@@ -167,6 +176,8 @@ export class Room {
       if (p.bets.length) p.prevBets = p.bets.map((b) => ({ ...b }));
       stats.recordRound(p.id, p.name, bet, win);
     }
+    if (this.potWin) this.pot = POT_BASE;
+    this.pot += POT_STEP + Math.round(lost * POT_CUT);
   }
 
   snapshot() {
@@ -181,7 +192,9 @@ export class Room {
       wheelRot: this.wheelRot,
       spin: this.spin ? this.spin.frame(Date.now(), false) : null,
       history: this.history,
-      bolts: this.phase === 'betting' ? [] : this.bolts,
+      pot: this.pot,
+      potWin: this.phase === 'result' ? this.potWin : null,
+      lastTouch: this.phase === 'result' ? this.lastTouch : null,
       players: [...this.players.values()]
         .filter((p) => p.online > 0 || p.bets.length)
         .map((p) => ({
