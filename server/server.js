@@ -44,6 +44,8 @@ app.post('/api/token', async (req, res) => {
   }
 });
 
+app.get('/ping', (_req, res) => res.send('ok'));
+
 // En producción el mismo servidor entrega el front compilado
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 app.use(express.static(dist));
@@ -192,6 +194,12 @@ stats.init().then(
   () => console.log('Estadísticas listas'),
   (e) => console.error('Error cargando estadísticas:', e.message),
 );
+
+// Render (plan gratis) apaga el servicio tras 15 min sin visitas y tarda ~50 s en volver.
+// Un ping propio cada 10 min lo mantiene despierto.
+if (process.env.RENDER_EXTERNAL_URL) {
+  setInterval(() => fetch(`${process.env.RENDER_EXTERNAL_URL}/ping`).catch(() => {}), 10 * 60 * 1000);
+}
 
 server.listen(PORT, () => {
   console.log(`Servidor de la ruleta en http://localhost:${PORT}`);
