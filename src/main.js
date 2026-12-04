@@ -1,5 +1,5 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import { colorOf, betWins, START_BALANCE, WHEEL, label, FELIPITO } from '../shared/roulette.js';
+import { colorOf, betWins, START_BALANCE, WHEEL, label } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
 import * as sound from './audio.js';
 import { Chaos } from './chaos.js';
@@ -264,25 +264,46 @@ function renderGroups() {
   }).join('');
 }
 
-// ---------- Rayos del Zelada ----------
+// ---------- El último toque cobra ----------
 
-const boltOf = (n) => (state?.bolts || []).find((b) => b.n === n);
-
-function lightning() {
-  const bolts = state?.bolts || [];
-  if (!bolts.length) return;
-  const mega = bolts.find((b) => b.x >= FELIPITO);
+function fx() {
   let fl = $('flash');
   if (!fl) { fl = document.createElement('div'); fl.id = 'flash'; document.body.appendChild(fl); }
-  fl.className = mega ? 'mega' : '';
+  fl.classList.remove('go');
   void fl.offsetWidth;
   fl.classList.add('go');
-  sound.thunder(!!mega);
+  sound.thunder(true);
   document.body.classList.remove('shake');
   void document.body.offsetWidth;
   document.body.classList.add('shake');
-  if (mega) say(`¡¡MATÓ TODO FELIPITO 6 7!! El ${label(mega.n)} paga x${FELIPITO}`);
-  else say(`⚡ ¡Rayos del Zelada! ${bolts.map((b) => `${label(b.n)} x${b.x}`).join(' · ')}`);
+}
+
+let lastLt = null;
+function renderPot() {
+  let el = $('pot');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pot';
+    el.className = 'pot';
+    document.querySelector('.wheel-box').appendChild(el);
+  }
+  if (!state) return;
+  const spinning = state.phase === 'spinning';
+  const lt = spinning ? chaos.frame?.lt ?? null : state.lastTouch;
+  const nameOf = (id) => (id === me ? 'TÚ' : state.players.find((p) => p.id === id)?.name || '?');
+  const tail = state.phase === 'betting'
+    ? 'El último toque cobra'
+    : lt ? `<i style="background:${hue(lt)}"></i>Último toque: ${esc(nameOf(lt))}` : 'Último toque: el Zelada';
+  const html = `<span class="pl">POZO</span><b>${short(state.pot ?? 0)}</b><span class="lt">${tail}</span>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.classList.toggle('mine', !!lt && lt === me && state.phase !== 'betting');
+  if (spinning && lt !== lastLt) {
+    el.classList.remove('bump');
+    void el.offsetWidth;
+    el.classList.add('bump');
+    if (lastLt === me && lt && lt !== me) { lastChaosSay = performance.now(); say(`¡${nameOf(lt)} te robó el último toque!`); }
+  }
+  lastLt = spinning ? lt : null;
 }
 
 function renderChips() {
@@ -364,18 +385,20 @@ function onPhase(prev) {
     ballLocked = false;
     lastFret = null;
     $('croupier').classList.add('away');
-    say('¡No va más!');
-    setTimeout(() => { if (state?.phase === 'spinning') lightning(); }, 1300);
+    say('¡No va más! El último que toque la bola puede llevarse el pozo.');
   } else if (state.phase === 'result') {
     const n = state.result;
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
     const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
     let line = `¡${label(n)} ${nombre}!`;
-    const rb = boltOf(n);
-    if (rb) line += ` ¡Venía electrificado x${rb.x}!`;
     if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
     else if (state.players.some((p) => p.lastBet)) line += ' La casa gana esta vez.';
-    if (winners.length) {
+    const pw = state.potWin;
+    if (pw) {
+      fx();
+      say(`¡${pw.id === me ? 'TE LLEVASTE' : `${pw.name} SE LLEVA`} EL POZO DE ${pw.amount.toLocaleString('es-CL')}! ¡Mató todo!`);
+      setTimeout(() => { if (state?.phase === 'result') say(line); }, 2800);
+    } else if (winners.length) {
       // un jugador ganó: la casa pierde
       say('¡Mató todo!');
       setTimeout(() => { if (state?.phase === 'result') say(line); }, 1800);
@@ -494,12 +517,6 @@ function render() {
     el.querySelector('.others').classList.toggle('show', otherBets.has(k));
     el.classList.toggle('win', state.phase === 'result' && betWins(kind, value, state.result));
     el.disabled = !betting;
-    if (kind === 'n') {
-      const bolt = boltOf(value);
-      el.classList.toggle('bolt', !!bolt);
-      el.classList.toggle('mega', !!bolt && bolt.x >= FELIPITO);
-      if (bolt) el.dataset.x = `x${bolt.x}`;
-    }
   }
   renderGroups();
 
@@ -541,8 +558,8 @@ function render() {
       const nombre = { red: 'ROJO', black: 'NEGRO', green: 'VERDE' }[colorOf(n)];
       let line = '';
       if (mine?.lastBet) line = mine.lastWin > 0 ? `<div class="up">Ganaste ${mine.lastWin.toLocaleString('es-CL')}</div>` : `<div class="down">Perdiste ${mine.lastBet.toLocaleString('es-CL')}</div>`;
-      const bt = boltOf(n);
-      const tag = bt ? `<div class="bolt-tag ${bt.x >= FELIPITO ? 'mega' : ''}">⚡ x${bt.x}</div>` : '';
+      const pw = state.potWin;
+      const tag = pw ? `<div class="bolt-tag">🏆 ${pw.id === me ? 'Tu pozo' : esc(pw.name)} +${short(pw.amount)}</div>` : '';
       banner.innerHTML = `<div class="bn ${colorOf(n)}">${label(n)}</div><div class="bc">${nombre}</div>${tag}${line}`;
       banner.classList.remove('hidden');
     }
@@ -557,7 +574,10 @@ const ctx = $('wheel').getContext('2d');
 function frame() {
   const now = serverNow();
   const { rot, ball } = wheelPose(state, now, chaos);
-  drawWheel(ctx, rot, ball, { bolts: state?.phase === 'betting' ? null : state?.bolts });
+  const lt = state?.phase === 'spinning' ? chaos.frame?.lt : null;
+  if (ball && lt) ball.tint = hue(lt);
+  drawWheel(ctx, rot, ball);
+  renderPot();
   chaos.draw();
   placeSpeech();
   chaosAudio(now);
@@ -571,7 +591,7 @@ function frame() {
     } else if (state.phase === 'spinning') {
       if (chaos.frame?.locked) ph.textContent = 'No va más';
       else if (chaos.frame?.hold) ph.textContent = 'El croupier va a lanzar la bola…';
-      else ph.textContent = chaos.myStun() ? '¡Aturdido!' : 'Mueve el bate y golpea la bola';
+      else ph.textContent = chaos.myStun() ? '¡Aturdido!' : 'Toca la bola al último: cobra el pozo';
       ph.className = 'phase closed chaos';
     } else {
       ph.textContent = `Próxima ronda en ${left}s`;
