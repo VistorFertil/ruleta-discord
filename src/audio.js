@@ -274,6 +274,17 @@ export function clack() {
   tone(t, 180, 0.1, { gain: 0.12 });
 }
 
+// Trueno de los rayos del Zelada
+export function thunder(big = false) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 2400, 0.06, { type: 'square', gain: 0.12, attack: 0.001 });
+  noise(t, 0.25, { type: 'highpass', freq: 2500, q: 0.5, gain: 0.45 });
+  noise(t + 0.05, big ? 2.4 : 1.6, { type: 'lowpass', freq: big ? 500 : 380, q: 0.8, gain: big ? 0.9 : 0.65, attack: 0.04 });
+  tone(t + 0.05, 55, big ? 1.8 : 1.2, { type: 'sawtooth', gain: 0.12, attack: 0.05 });
+  if (big) [523, 659, 784, 1046].forEach((f, i) => tone(t + 0.4 + i * 0.12, f, 0.35, { type: 'triangle', gain: 0.12 }));
+}
+
 export function hit() {
   if (!ctx) return;
   const t = ctx.currentTime;
