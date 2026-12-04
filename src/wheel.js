@@ -84,7 +84,7 @@ function layersFor(canvas, S, c, R) {
   return L;
 }
 
-export function drawWheel(ctx, rot, ball, { pointer = true, bolts = null } = {}) {
+export function drawWheel(ctx, rot, ball, { pointer = true } = {}) {
   const S = ctx.canvas.width;
   const c = S / 2;
   const R = c - 6;
@@ -105,37 +105,6 @@ export function drawWheel(ctx, rot, ball, { pointer = true, bolts = null } = {})
   ctx.drawImage(L.pk, -c, -c);
   ctx.restore();
   ctx.drawImage(L.cone, -c, -c);
-
-  // Rayos del Zelada: números electrificados brillan con su multiplicador
-  if (bolts?.length) {
-    const t = performance.now() / 1000;
-    ctx.save();
-    ctx.rotate(rot);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 ${Math.round(R * 0.05)}px system-ui, sans-serif`;
-    for (const b of bolts) {
-      const i = WHEEL.indexOf(b.n);
-      if (i < 0) continue;
-      const mega = b.x >= 67;
-      const mid = -Math.PI / 2 + i * SEG;
-      ctx.beginPath();
-      ctx.arc(0, 0, rOut, mid - SEG / 2, mid + SEG / 2);
-      ctx.arc(0, 0, rIn, mid + SEG / 2, mid - SEG / 2, true);
-      ctx.closePath();
-      const a = 0.35 + 0.25 * Math.sin(t * (mega ? 10 : 6) + i);
-      ctx.fillStyle = mega ? `rgba(255,80,220,${a})` : `rgba(255,225,70,${a})`;
-      ctx.fill();
-      ctx.save();
-      ctx.rotate(i * SEG);
-      ctx.fillStyle = '#1a0f05';
-      ctx.fillText(`x${b.x}`, 1, -rIn - R * 0.052);
-      ctx.fillStyle = mega ? '#ffd6f6' : '#fff6b0';
-      ctx.fillText(`x${b.x}`, 0, -rIn - R * 0.055);
-      ctx.restore();
-    }
-    ctx.restore();
-  }
 
   // Torreta dorada
   ctx.save();
@@ -197,6 +166,18 @@ export function drawWheel(ctx, rot, ball, { pointer = true, bolts = null } = {})
     ctx.fillStyle = `rgba(0,0,0,${0.45 - z * 0.8})`;
     ctx.fill();
     const rb = R * 0.032 * (1 + z * 1.1);
+    // halo del color de quien la tocó al último
+    if (ball.tint) {
+      const hg = ctx.createRadialGradient(x, y, rb, x, y, rb * 3.4);
+      hg.addColorStop(0, ball.tint);
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.arc(x, y, rb * 3.4, 0, TAU);
+      ctx.fillStyle = hg;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     const bg = ctx.createRadialGradient(x - rb * 0.35, y - rb * 0.35, 1, x, y, rb * 1.1);
     bg.addColorStop(0, '#ffffff');
     bg.addColorStop(1, '#bdbdbd');
