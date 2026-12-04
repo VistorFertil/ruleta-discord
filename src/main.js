@@ -1,5 +1,5 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import { colorOf, betWins, START_BALANCE, WHEEL, label } from '../shared/roulette.js';
+import { colorOf, betWins, START_BALANCE, WHEEL, label, FELIPITO } from '../shared/roulette.js';
 import { drawWheel, wheelPose } from './wheel.js';
 import * as sound from './audio.js';
 import { Chaos } from './chaos.js';
@@ -32,6 +32,8 @@ let ballLocked = false;
 let lastFret = null;
 let statsData = null;
 let boardTab = 'rich';
+let betMode = 'n'; // 'n' pleno, o 2/3/4/6 = caballo/calle/esquina/línea
+const numCell = {};
 
 // ---------- Conexión ----------
 
@@ -124,7 +126,12 @@ function buildTable() {
     el.style.gridColumn = `${col} / span ${colSpan}`;
     el.style.gridRow = `${row} / span ${rowSpan}`;
     el.innerHTML = `<span class="label">${label}</span><span class="stack"></span><span class="others"></span>`;
-    el.addEventListener('click', () => placeBet(kind, value));
+    el.addEventListener('click', (e) => onCellClick(e, el, kind, value));
+    if (kind === 'n') {
+      numCell[value] = el;
+      el.addEventListener('pointermove', (e) => highlight(betMode === 'n' ? null : groupAt(e, el, value)));
+      el.addEventListener('pointerleave', () => highlight(null));
+    }
     t.appendChild(el);
   };
 
@@ -142,6 +149,26 @@ function buildTable() {
     ['1-18', 'low'], ['PAR', 'even'], ['<i class="dia red"></i>', 'red'],
     ['<i class="dia black"></i>', 'black'], ['IMPAR', 'odd'], ['19-36', 'high'],
   ].forEach(([l, k], i) => cell(l, k, null, 'outside', 2 + i * 2, 8, 2));
+
+  const gl = document.createElement('div');
+  gl.id = 'glayer';
+  t.appendChild(gl);
+
+  // Selector de apuesta: pleno o internas
+  const modes = document.createElement('div');
+  modes.id = 'modes';
+  modes.className = 'modes';
+  [['n', 'Pleno', '35:1'], [2, 'Caballo', '17:1'], [3, 'Calle', '11:1'], [4, 'Esquina', '8:1'], [6, 'Línea', '5:1']].forEach(([m, l, p]) => {
+    const b = document.createElement('button');
+    b.className = 'mode';
+    b.dataset.m = m;
+    b.innerHTML = `${l}<small>${p}</small>`;
+    b.addEventListener('click', () => { betMode = m; renderModes(); });
+    modes.appendChild(b);
+  });
+  t.parentNode.insertBefore(modes, t);
+  renderModes();
+  addEventListener('resize', () => renderGroups());
 
   const chips = $('chips');
   for (const v of [...CHIPS, 'all']) {
@@ -166,6 +193,96 @@ function buildTable() {
   $('clear').addEventListener('click', () => send({ t: 'clear' }));
   $('repeat').addEventListener('click', () => send({ t: 'repeat' }));
   $('rebuy').addEventListener('click', () => send({ t: 'rebuy' }));
+}
+
+function renderModes() {
+  for (const b of $('modes').children) b.classList.toggle('on', b.dataset.m === String(betMode));
+  $('table').classList.toggle('grpmode', betMode !== 'n');
+}
+
+// Grupo de números según el modo y dónde se tocó la casilla (cerca de un borde = ese vecino)
+function groupFor(n, fx, fy) {
+  if (n === 0 || n === 37) return betMode === 2 ? [0, 37] : null;
+  const c = Math.floor((n - 1) / 3), rb = (n - 1) % 3;
+  const dx = fx - 0.5, dy = fy - 0.5;
+  const at = (col, row) => 3 * col + row + 1;
+  const side = (v, d, max) => { const s = d > 0 ? v + 1 : v - 1; return s < 0 || s > max ? (d > 0 ? v - 1 : v + 1) : s; };
+  const c2 = side(c, dx, 11);
+  const r2 = side(rb, -dy, 2);
+  let g = null;
+  if (betMode === 2) g = Math.abs(dx) > Math.abs(dy) ? [n, at(c2, rb)] : [n, at(c, r2)];
+  else if (betMode === 3) g = [at(c, 0), at(c, 1), at(c, 2)];
+  else if (betMode === 4) g = [at(c, rb), at(c, r2), at(c2, rb), at(c2, r2)];
+  else if (betMode === 6) g = [0, 1, 2].flatMap((r) => [at(c, r), at(c2, r)]);
+  return g && g.sort((a, b) => a - b);
+}
+
+function groupAt(e, el, n) {
+  const r = el.getBoundingClientRect();
+  return groupFor(n, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+}
+
+function highlight(g) {
+  for (const [n, el] of Object.entries(numCell)) el.classList.toggle('grp', !!g && g.includes(Number(n)));
+}
+
+function onCellClick(e, el, kind, value) {
+  if (kind === 'n' && betMode !== 'n') {
+    const g = groupAt(e, el, value);
+    if (g) return placeBet('g', g);
+  }
+  placeBet(kind, value);
+}
+
+// Fichas de apuestas internas, sobre el borde entre casillas
+function renderGroups() {
+  const gl = $('glayer');
+  if (!gl || !state) return;
+  const t = $('table');
+  const tr = t.getBoundingClientRect();
+  const agg = new Map();
+  for (const p of state.players) {
+    for (const b of p.bets) {
+      if (b.kind !== 'g') continue;
+      const k = b.value.join(',');
+      const a = agg.get(k) || { v: b.value, mine: 0 };
+      if (p.id === me) a.mine += b.amount;
+      agg.set(k, a);
+    }
+  }
+  gl.innerHTML = [...agg.values()].map(({ v, mine }) => {
+    let x = 0, y = 0;
+    for (const n of v) {
+      const r = numCell[n].getBoundingClientRect();
+      x += r.left + r.width / 2;
+      y += r.top + r.height / 2;
+    }
+    x = x / v.length - tr.left - t.clientLeft;
+    y = y / v.length - tr.top - t.clientTop;
+    const win = state.phase === 'result' && v.includes(state.result);
+    return `<span class="gchip ${mine ? '' : 'other'} ${win ? 'win' : ''}" style="left:${x}px;top:${y}px">${mine ? short(mine) : ''}</span>`;
+  }).join('');
+}
+
+// ---------- Rayos del Zelada ----------
+
+const boltOf = (n) => (state?.bolts || []).find((b) => b.n === n);
+
+function lightning() {
+  const bolts = state?.bolts || [];
+  if (!bolts.length) return;
+  const mega = bolts.find((b) => b.x >= FELIPITO);
+  let fl = $('flash');
+  if (!fl) { fl = document.createElement('div'); fl.id = 'flash'; document.body.appendChild(fl); }
+  fl.className = mega ? 'mega' : '';
+  void fl.offsetWidth;
+  fl.classList.add('go');
+  sound.thunder(!!mega);
+  document.body.classList.remove('shake');
+  void document.body.offsetWidth;
+  document.body.classList.add('shake');
+  if (mega) say(`¡¡MATÓ TODO FELIPITO 6 7!! El ${label(mega.n)} paga x${FELIPITO}`);
+  else say(`⚡ ¡Rayos del Zelada! ${bolts.map((b) => `${label(b.n)} x${b.x}`).join(' · ')}`);
 }
 
 function renderChips() {
@@ -248,11 +365,14 @@ function onPhase(prev) {
     lastFret = null;
     $('croupier').classList.add('away');
     say('¡No va más!');
+    setTimeout(() => { if (state?.phase === 'spinning') lightning(); }, 1300);
   } else if (state.phase === 'result') {
     const n = state.result;
     const nombre = { red: 'rojo', black: 'negro', green: 'verde' }[colorOf(n)];
     const winners = state.players.filter((p) => p.lastWin > 0).sort((a, b) => b.lastWin - a.lastWin);
     let line = `¡${label(n)} ${nombre}!`;
+    const rb = boltOf(n);
+    if (rb) line += ` ¡Venía electrificado x${rb.x}!`;
     if (winners.length) line += ` Bien ahí, ${winners[0].name}.`;
     else if (state.players.some((p) => p.lastBet)) line += ' La casa gana esta vez.';
     if (winners.length) {
@@ -363,7 +483,7 @@ function render() {
       m.set(k, (m.get(k) || 0) + b.amount);
     }
   }
-  for (const el of $('table').children) {
+  for (const el of $('table').querySelectorAll('.cell')) {
     const kind = el.dataset.kind;
     const value = el.dataset.value != null ? Number(el.dataset.value) : null;
     const k = betKey(kind, value);
@@ -374,7 +494,14 @@ function render() {
     el.querySelector('.others').classList.toggle('show', otherBets.has(k));
     el.classList.toggle('win', state.phase === 'result' && betWins(kind, value, state.result));
     el.disabled = !betting;
+    if (kind === 'n') {
+      const bolt = boltOf(value);
+      el.classList.toggle('bolt', !!bolt);
+      el.classList.toggle('mega', !!bolt && bolt.x >= FELIPITO);
+      if (bolt) el.dataset.x = `x${bolt.x}`;
+    }
   }
+  renderGroups();
 
   const myTotal = mine ? mine.bets.reduce((s, b) => s + b.amount, 0) : 0;
   $('mytotal').textContent = myTotal.toLocaleString('es-CL');
@@ -414,7 +541,9 @@ function render() {
       const nombre = { red: 'ROJO', black: 'NEGRO', green: 'VERDE' }[colorOf(n)];
       let line = '';
       if (mine?.lastBet) line = mine.lastWin > 0 ? `<div class="up">Ganaste ${mine.lastWin.toLocaleString('es-CL')}</div>` : `<div class="down">Perdiste ${mine.lastBet.toLocaleString('es-CL')}</div>`;
-      banner.innerHTML = `<div class="bn ${colorOf(n)}">${label(n)}</div><div class="bc">${nombre}</div>${line}`;
+      const bt = boltOf(n);
+      const tag = bt ? `<div class="bolt-tag ${bt.x >= FELIPITO ? 'mega' : ''}">⚡ x${bt.x}</div>` : '';
+      banner.innerHTML = `<div class="bn ${colorOf(n)}">${label(n)}</div><div class="bc">${nombre}</div>${tag}${line}`;
       banner.classList.remove('hidden');
     }
   } else {
@@ -428,7 +557,7 @@ const ctx = $('wheel').getContext('2d');
 function frame() {
   const now = serverNow();
   const { rot, ball } = wheelPose(state, now, chaos);
-  drawWheel(ctx, rot, ball);
+  drawWheel(ctx, rot, ball, { bolts: state?.phase === 'betting' ? null : state?.bolts });
   chaos.draw();
   placeSpeech();
   chaosAudio(now);
