@@ -299,6 +299,8 @@ body.shake #app { animation: shake .45s; }
 @keyframes shake { 0%,100% { transform: none; } 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-3px, 1px); } 80% { transform: translate(2px, -1px); } }
 .bolt-tag { display: inline-block; margin: 0 0 4px; padding: 1px 10px; border-radius: 10px; background: #ffe14a; color: #2b1a00; font-weight: 900; }
 
+#balance.psst { color: #7dffa0 !important; transition: color .1s; }
+
 /* ---------- Estadísticas y clasificación ---------- */
 .stats { width: 100%; max-width: 420px; font-size: 12px; background: rgba(0,0,0,.28); border-radius: 10px; padding: 8px 10px; }
 .st-title { font-size: 11px; letter-spacing: .15em; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
