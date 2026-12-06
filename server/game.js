@@ -1,4 +1,4 @@
-import { BET_TYPES, START_BALANCE, PHASE_MS, payoutOf, groupKey, POT_BASE, POT_STEP, POT_CUT } from '../shared/roulette.js';
+import { BET_TYPES, START_BALANCE, PHASE_MS, WHEEL, payoutOf, groupKey, POT_BASE, POT_STEP, POT_CUT } from '../shared/roulette.js';
 
 const betId = (kind, value) => `${kind}:${Array.isArray(value) ? groupKey(value) : value}`;
 import { markDirty } from './wallets.js';
@@ -19,6 +19,7 @@ export class Room {
     this.pot = POT_BASE;
     this.potWin = null;
     this.lastTouch = null;
+    this.forceZero = false;   // truco de la Ñ
     this.lastActive = Date.now();
     this.setPhase('betting', Date.now());
   }
@@ -96,6 +97,11 @@ export class Room {
     return null;
   }
 
+  // Truco secreto: la siguiente ruleta cae en 0
+  rigZero() {
+    this.forceZero = true;
+  }
+
   rebuy(id) {
     const p = this.players.get(id);
     if (!p) return 'Jugador no encontrado';
@@ -132,6 +138,7 @@ export class Room {
       this.prev = this.history[0] ?? 0;
       this.result = null;
       this.spin = new Spin(now, this.wheelRot);
+      if (this.forceZero) { this.spin.force = WHEEL.indexOf(0); this.forceZero = false; }
       this.setPhase('spinning', now);
     } else if (this.phase === 'spinning') {
       this.result = this.spin.result;
