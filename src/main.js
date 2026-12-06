@@ -170,6 +170,15 @@ function buildTable() {
   renderModes();
   addEventListener('resize', () => renderGroups());
 
+  // Truco secreto: Ñ fuerza un 0 en la siguiente ruleta (solo quien la aprieta ve un guiño)
+  addEventListener('keydown', (e) => {
+    if (e.key?.toLowerCase() !== 'ñ' || e.repeat || e.target.closest?.('input, textarea')) return;
+    send({ t: 'zero' });
+    const b = $('balance');
+    b.classList.add('psst');
+    setTimeout(() => b.classList.remove('psst'), 700);
+  });
+
   const chips = $('chips');
   for (const v of [...CHIPS, 'all']) {
     const b = document.createElement('button');
