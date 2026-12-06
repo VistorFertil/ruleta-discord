@@ -36,6 +36,9 @@ export class Spin {
     this.enterAt = 0;
     this.respin = null;           // el elefante vuelve a girar la rueda si se frena
     this.lt = null;               // último jugador que tocó la bola (null = el elefante)
+    this.force = null;            // truco: bolsillo donde debe terminar (null = libre)
+    this.slide = null;
+    this.steer = 0;               // ajuste de velocidad de la rueda por el truco (rad/s)
     this.c = { x: Math.sin(a0) * HOLD_RHO, y: -Math.cos(a0) * HOLD_RHO, cool: 0, stunUntil: 0 };
     this.freeUntil = 0;           // tras un golpe la bola rueda libre un rato
     this.ball = { x: Math.sin(a0) * 0.88, y: -Math.cos(a0) * 0.88, vx: 0, vy: 0, z: HOLD_Z, vz: 0 };
@@ -102,8 +105,21 @@ export class Spin {
       if (now >= this.releaseAt) this.release(now);
       return;
     }
+    if (this.slide) return this.slideStep(now);
     this.batHits(now);
     this.stepBall(h, now);
+    // truco: cuando la bola ya anda entre los bolsillos, la rueda acelera o frena apenas
+    // para dejar el bolsillo forzado bajo la bola (hasta ±1.2 rad/s)
+    const Bf = this.ball;
+    const we = this.rw - this.steer;
+    const loose = Bf.z > 0.004 || Math.hypot(Bf.vx + we * Bf.y, Bf.vy - we * Bf.x) > 0.6;
+    this.steer = 0;
+    if (this.force != null && loose && Math.hypot(Bf.x, Bf.y) < 0.9) {
+      const a = Math.atan2(this.ball.x, -this.ball.y);
+      const d = mod(this.force * SEG - mod(a - this.rot, TAU) + Math.PI, TAU) - Math.PI;
+      this.steer = Math.max(-1.2, Math.min(1.2, d * 3));
+      this.rot -= this.steer * h;
+    }
     this.ballElephant(now);
     this.batBat(now);
   }
@@ -240,10 +256,39 @@ export class Spin {
 
     // ¿se asentó en un bolsillo?
     rho = Math.hypot(B.x, B.y);
-    const rvx = B.vx - -this.rw * B.y, rvy = B.vy - this.rw * B.x;
+    const wEff = this.rw - this.steer;
+    const rvx = B.vx - -wEff * B.y, rvy = B.vy - wEff * B.x;
     if (rho < 0.78 && rho > GEO.cone && B.z < 0.004 && Math.hypot(rvx, rvy) < 0.4) this.still += h;
     else this.still = 0;
-    if (this.still > 0.45 || elapsed > CHAOS.maxSpin) this.lock(now);
+    if (this.still > 0.45 || elapsed > CHAOS.maxSpin) {
+      if (this.force != null && !this.nudge(now)) return;
+      this.lock(now);
+    }
+  }
+
+  // Truco: si se asienta en otro bolsillo, la bola se suelta y salta casilla por casilla hasta el forzado
+  nudge(now) {
+    const B = this.ball;
+    const a = Math.atan2(B.x, -B.y);
+    const rel = mod(a - this.rot, TAU);
+    const d = mod(this.force * SEG - rel + Math.PI, TAU) - Math.PI;
+    if (Math.abs(d) < SEG * 0.45) return true;
+    this.slide = { t0: now, rel, d, rho: Math.hypot(B.x, B.y), T: 500 + (220 * Math.abs(d)) / SEG };
+    return false;
+  }
+
+  slideStep(now) {
+    const S = this.slide, B = this.ball;
+    const u = Math.min(1, (now - S.t0) / S.T);
+    const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+    const k = Math.max(1, Math.round(Math.abs(S.d) / SEG));
+    const a = this.rot + S.rel + S.d * e;
+    const rho = S.rho + (GEO.seat - S.rho) * u;
+    const w = this.rw + (S.d * 4 * Math.min(u, 1 - u)) / (S.T / 1000);
+    B.x = Math.sin(a) * rho; B.y = -Math.cos(a) * rho;
+    B.vx = Math.cos(a) * w * rho; B.vy = Math.sin(a) * w * rho;
+    B.z = 0.03 * Math.abs(Math.sin(Math.PI * k * e)) * (1 - u * 0.5); B.vz = 0;
+    if (u >= 1) { this.slide = null; this.lock(now); }
   }
 
   lock(now) {
