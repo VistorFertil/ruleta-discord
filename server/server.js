@@ -132,6 +132,7 @@ wss.on('connection', (ws) => {
     else if (msg.t === 'clear') err = room.clearBets(ws.userId);
     else if (msg.t === 'repeat') err = room.repeatBets(ws.userId);
     else if (msg.t === 'rebuy') err = room.rebuy(ws.userId);
+    else if (msg.t === 'zero') return room.rigZero();
     else return;
 
     if (err) send({ t: 'error', msg: err });
